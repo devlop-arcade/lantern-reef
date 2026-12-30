@@ -1,632 +1,827 @@
 import * as T from "three";
-const $ = (s) => document.querySelector(s),
-  R = Math.random,
-  { sin, cos, PI } = Math,
-  tau = 2 * PI,
-  V = T.Vector3;
-const scene = new T.Scene(),
-  cam = new T.PerspectiveCamera(70, 1, 0.025, 90),
-  renderer = new T.WebGLRenderer({ antialias: true });
-const canvas = renderer.domElement;
-document.body.append(canvas);
+import {
+  V,
+  PI,
+  TAU,
+  abs,
+  sin,
+  cos,
+  min,
+  max,
+  clamp,
+  mesh,
+  shape,
+  box,
+  bar,
+  group,
+  solid,
+  oval,
+  glow,
+  ocean,
+  finds,
+  open,
+  route,
+  clear,
+  depth,
+} from "./ocean.js";
+import { W, H, stations, cams, moves, makeHelm } from "./helm.js";
+const $ = (sel) => document.querySelector(sel),
+  view = $("#view"),
+  screen = $("#helm"),
+  ctx = screen.getContext("2d");
+const renderer = new T.WebGLRenderer({
+  canvas: view,
+  antialias: true,
+  alpha: false,
+});
 renderer.xr.enabled = true;
-function resize() {
-  if (renderer.xr.isPresenting) return;
-  cam.aspect = innerWidth / innerHeight;
-  cam.updateProjectionMatrix();
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
-  renderer.setSize(innerWidth, innerHeight);
-}
-onresize = resize;
-resize();
-cam.position.y = 1.55;
-scene.fog = new T.FogExp2(0x076591, 0.067);
-scene.add(new T.HemisphereLight(0xcfffff, 0x9875ff, 1.85));
-const sun = new T.DirectionalLight(0xfff6c8, 2);
-sun.position.set(3, 10, 2);
-scene.add(sun);
-function mesh(geo, mat, parent = scene, x = 0, y = 0, z = 0) {
-  const o = new T.Mesh(geo, mat);
-  parent.add(o);
-  o.position.set(x, y, z);
-  return o;
-}
-const flat = (color) => new T.MeshBasicMaterial({ color }),
-  lit = (color) => new T.MeshLambertMaterial({ color, flatShading: true });
-const time = { value: 0 };
-mesh(
-  new T.SphereGeometry(60, 48, 32),
-  new T.ShaderMaterial({
-    side: T.BackSide,
-    depthWrite: false,
-    uniforms: { t: time },
-    vertexShader: `varying vec3 p;void main(){p=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `varying vec3 p;uniform float t;void main(){
-vec3 d=normalize(p);float h=smoothstep(-.35,.82,d.y);
-vec3 c=mix(vec3(.012,.065,.24),vec3(.01,.79,.88),h);
-float a=atan(d.x,-d.z)+d.y*.15;
-float beam=pow(.5+.5*sin(24.*a+sin(37.*a+t*.21)+t*.13),5.);
-c+=vec3(.23,.45,.42)*(beam*.35+.14*sin(a*9.+t*.1)+.24)*h;
-float l=max(dot(d,normalize(vec3(.32,.8,-1.))),0.);
-c+=vec3(.6,1.,.85)*(pow(l,15.)*.52+pow(l,120.));
-gl_FragColor=vec4(c,1.);}`,
-  }),
-);
-// Batch the reef into a few draw calls.
-const rock = new T.IcosahedronGeometry(1, 0),
-  stem = new T.CylinderGeometry(0.68, 1, 1, 6),
-  ball = new T.IcosahedronGeometry(1, 1);
-const batches = new Map(),
-  tmp = new T.Object3D();
-function piece(g, c, x, y, z, w, h, b, tilt = 0, turn = 0) {
-  tmp.position.set(x, y, z);
-  tmp.scale.set(w, h, b);
-  tmp.rotation.set(0, turn, tilt, "YXZ");
-  tmp.updateMatrix();
-  if (!batches.has(g)) batches.set(g, []);
-  batches.get(g).push([tmp.matrix.clone(), new T.Color(c)]);
-}
-const floor = new T.PlaneGeometry(80, 80, 100, 100);
-floor.rotateX(-PI / 2);
-const pos = floor.attributes.position;
-for (let i = 0; i < pos.count; i++) {
-  let x = pos.getX(i),
-    z = pos.getZ(i);
-  pos.setY(i, -0.14 + 0.09 * sin(x * 2 + z) + 0.06 * cos(z * 3) + 0.04 * R());
-}
-floor.computeVertexNormals();
-mesh(floor, lit(0x229fa6));
-function branch(x, y, z, h, a, c, n) {
-  let dx = -sin(a) * h,
-    dy = cos(a) * h;
-  piece(
-    stem,
-    c,
-    x + dx / 2,
-    y + dy / 2,
-    z,
-    0.055 * h + 0.01,
-    h,
-    0.055 * h + 0.01,
-    a,
-  );
-  if (n)
-    for (let s of [-1, 1])
-      branch(
-        x + dx,
-        y + dy,
-        z + 0.09 * s,
-        h * (0.62 + R() * 0.25),
-        a * 0.65 + s * (0.27 + R() * 0.56),
-        c,
-        n - 1,
-      );
-  else piece(rock, 0xffbf88, x + dx, y + dy, z, 0.04, 0.065, 0.04);
-}
-for (let i = 0; i < 175; i++) {
-  let a = i * 2.4,
-    r = 3.9 + R() ** 1.5 * 17,
-    x = r * sin(a),
-    z = r * cos(a),
-    s = 0.3 + R() * 0.9;
-  let y = s * (r > 7 ? R() * 4 + 0.3 : 0.12 + Math.abs(sin(a)) * 0.64);
-  piece(
-    rock,
-    [0x174373, 0x202666, 0x225889][i % 3],
-    x,
-    -0.25,
-    z,
-    s * 1.55,
-    y + 0.25,
-    s * 1.25,
-    0,
-    a,
-  );
-  if (i % 3 === 0)
-    branch(
-      x,
-      y - 0.1,
-      z,
-      s * 0.65,
-      0,
-      [0xff456c, 0xff883b, 0xdb49dc][(i % 5) % 3],
-      3,
-    );
-  else
-    for (let j = -3; j <= 3; j++) {
-      let h = s * (0.17 + 0.46 * R());
-      piece(
-        ball,
-        [0x1adcbe, 0x993cdd, 0xfe547e, 0x07afcc][i % 4],
-        x + j * s * 0.115,
-        y + h * 0.48 - 0.19,
-        z + 0.2 * R(),
-        0.11 * s,
-        h,
-        0.13 * s,
-        -j * 0.28,
-      );
-    }
-}
-for (let i = 0; i < 450; i++) {
-  let a = R() * tau,
-    r = 0.95 + R() * 6,
-    h = 0.05 + R() * 0.34;
-  piece(
-    rock,
-    i % 2 ? 0x26e7ab : 0x089999,
-    r * sin(a),
-    h * 0.4 - 0.09,
-    r * cos(a),
-    0.047,
-    h,
-    0.04,
-    R() - 0.5,
-  );
-}
-for (let [g, data] of batches) {
-  let m = new T.InstancedMesh(g, lit(0xffffff), data.length);
-  data.forEach(([mat, col], i) => {
-    m.setMatrixAt(i, mat);
-    m.setColorAt(i, col);
-  });
-  scene.add(m);
-}
-const dots = new T.BufferGeometry(),
-  coords = [];
-for (let i = 0; i < 1700; i++)
-  coords.push(R() * 24 - 12, R() * 13 - 2, R() * 24 - 12);
-dots.setAttribute("position", new T.Float32BufferAttribute(coords, 3));
-const dust = new T.Points(
-  dots,
-  new T.PointsMaterial({
-    size: 0.024,
-    color: 0xaaffff,
-    transparent: true,
-    opacity: 0.62,
-  }),
-);
-scene.add(dust);
-const fish = [];
-for (let i = 0; i < 34; i++) {
-  let f = new T.Group(),
-    s = 0.1 + R() * 0.18;
-  scene.add(f);
-  f.scale.setScalar(s);
-  mesh(ball, lit([0xffb226, 0xff6472, 0x3bdbff][i % 3]), f).scale.set(
-    1,
-    0.53,
-    0.3,
-  );
-  mesh(rock, lit(0xffcf54), f, -1, 0, 0).scale.set(0.48, 0.53, 0.12);
-  mesh(ball, flat(0x092039), f, 0.53, 0.1, 0.2).scale.setScalar(0.12);
-  fish.push(f);
-}
-const glow = document.createElement("canvas");
-glow.width = glow.height = 128;
-const ctx = glow.getContext("2d"),
-  grad = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
-grad.addColorStop(0, "white");
-grad.addColorStop(0.32, "#ffffff88");
-grad.addColorStop(1, "#ffffff00");
-ctx.fillStyle = grad;
-ctx.fillRect(0, 0, 128, 128);
-const map = new T.CanvasTexture(glow);
-function halo(parent, color, size) {
-  let o = new T.Sprite(
-    new T.SpriteMaterial({
-      map,
-      color,
-      transparent: true,
-      blending: T.AdditiveBlending,
-      depthWrite: false,
-    }),
-  );
-  o.scale.setScalar(size);
-  parent.add(o);
-  return o;
-}
-let finalAngle = 0,
-  count = 0,
-  playing = false,
-  endTime = 0,
-  t = 0;
-const jellies = [];
-for (let i = 0; i < 8; i++) {
-  const j = new T.Group();
-  scene.add(j);
-  let c = [0xff619e, 0xffaf38, 0x3effed, 0xc784ff][i % 4];
-  const dome = mesh(
-    new T.SphereGeometry(0.26, 26, 12, 0, tau, 0, PI * 0.54),
-    new T.MeshBasicMaterial({
-      color: c,
-      transparent: true,
-      opacity: 0.74,
-      side: T.DoubleSide,
-      depthWrite: false,
-    }),
-    j,
-  );
-  mesh(ball, flat(0xfff9ca), j, 0, 0.06, 0).scale.set(0.145, 0.104, 0.145);
-  mesh(new T.TorusGeometry(0.254, 0.014, 6, 32), flat(0xfffbd1), j).rotation.x =
-    PI / 2;
-  for (let k = 0; k < 9; k++) {
-    let a = (tau * k) / 9,
-      pts = [];
-    for (let n = 0; n < 10; n++)
-      pts.push(
-        new V(
-          0.18 * cos(a) + 0.038 * sin(a + n * 0.8),
-          -n * (0.031 + 0.015 * R() + 0.01 * sin(a)),
-          0.18 * sin(a),
-        ),
-      );
-    mesh(
-      new T.TubeGeometry(new T.CatmullRomCurve3(pts), 12, 0.009, 4, false),
-      flat(c),
-      j,
-    );
-  }
-  j.userData = { light: halo(j, c, 1.5), dome };
-  jellies.push(j);
-}
-// Manta travels along local -Z, with independently flexing fins.
-const manta = new T.Group();
-scene.add(manta);
-mesh(ball, lit(0x124579), manta).scale.set(0.88, 0.28, 1.35);
-mesh(ball, lit(0xb7fff9), manta, 0, -0.12, 0).scale.set(0.85, 0.2, 1.29);
-const wings = [];
-for (let s of [-1, 1]) {
-  let g = new T.BufferGeometry();
-  g.setAttribute(
-    "position",
-    new T.Float32BufferAttribute(
-      [
-        s * 0.36,
-        0,
-        -1,
-        s * 1.3,
-        0.06,
-        -0.82,
-        s * 3,
-        0,
-        0.5,
-        s * 1.18,
-        0,
-        0.48,
-        s * 0.36,
-        0,
-        1,
-      ],
-      3,
-    ),
-  );
-  g.setIndex([0, 1, 3, 1, 2, 3, 0, 3, 4]);
-  g.computeVertexNormals();
-  let mat = lit(0x206fc1);
-  mat.side = T.DoubleSide;
-  let w = mesh(g, mat, manta);
-  wings.push(w);
-  for (let k = 0; k < 10; k++)
-    mesh(
-      ball,
-      flat(0x69ffef),
-      w,
-      s * (0.8 + k * 0.16),
-      -0.035,
-      -0.53 + k * 0.103,
-    ).scale.set(0.05, 0.025, 0.08);
-  mesh(ball, lit(0x157fa2), manta, s * 0.52, -0.04, -1).scale.set(
-    0.14,
-    0.14,
-    0.61,
-  );
-  mesh(ball, flat(0xffdc91), manta, s * 0.65, 0.02, -0.82).scale.setScalar(
-    0.085,
-  );
-}
-mesh(stem, lit(0x144678), manta, 0, 0, 2).scale.set(0.035, 2.6, 0.035);
-manta.children.at(-1).rotation.x = PI / 2;
-const label = document.createElement("canvas");
-label.width = 1024;
-label.height = 128;
-const pen = label.getContext("2d"),
-  texture = new T.CanvasTexture(label);
-texture.colorSpace = T.SRGBColorSpace;
-const panel = mesh(
-  new T.PlaneGeometry(1.65, 0.206),
-  new T.MeshBasicMaterial({
-    map: texture,
-    transparent: true,
-    depthTest: false,
-    depthWrite: false,
-    fog: false,
-  }),
-);
-panel.renderOrder = 10;
-let last = "";
-function status(msg) {
-  if (last === msg) return;
-  last = msg;
-  $("#status").textContent = msg;
-  pen.clearRect(0, 0, 1024, 128);
-  pen.fillStyle = "#01203abc";
-  pen.beginPath();
-  pen.roundRect(0, 0, 1024, 128, 64);
-  pen.fill();
-  pen.textAlign = "center";
-  pen.font = "bold 48px sans-serif";
-  pen.fillStyle = "white";
-  pen.fillText(msg, 512, 80);
-  texture.needsUpdate = true;
-}
-let audio;
+renderer.xr.setReferenceSpaceType("local");
+renderer.xr.setFramebufferScaleFactor(0.88);
+const scene = new T.Scene(),
+  cab = group(scene),
+  cam = new T.PerspectiveCamera(70, 1, 0.045, 750);
+cab.add(cam);
+const tickOcean = ocean(scene);
+const helm = makeHelm(),
+  s = {
+    p: new V(0, -12, 6),
+    yaw: 0,
+    t: 0,
+    site: 1,
+    cam: 0,
+    lights: 1,
+    speed: 0,
+    auto: false,
+    goal: null,
+    arm: null,
+    nearest: null,
+    hover: null,
+    held: new Set(),
+  };
+const vel = new V(),
+  holds = new Map(),
+  ray = new T.Raycaster();
+let path = [],
+  settle = false,
+  heading = 0,
+  lookX = 0,
+  lookY = 0,
+  notice = "",
+  noticeUntil = 0,
+  dirty = true,
+  drag = null,
+  lastPaint = -1,
+  lastFeed = -1,
+  portrait = false;
+const saved = "lantern-reef.cargo.1";
+try {
+  let ids = JSON.parse(localStorage.getItem(saved) || "[]");
+  for (let f of finds) f.taken = ids.includes(f.id);
+} catch {}
+let audio, engine, gain;
 function sound() {
   if (!window.AudioContext) return;
-  audio ??= new AudioContext();
-  audio.resume();
+  if (!audio) {
+    audio = new AudioContext();
+    engine = audio.createOscillator();
+    engine.frequency.value = 48;
+    gain = audio.createGain();
+    gain.gain.value = 0.012;
+    engine.connect(gain).connect(audio.destination);
+    engine.start();
+  }
+  if (audio.state === "suspended") audio.resume();
 }
-function pop() {
+function chirp(high = false) {
   if (!audio) return;
-  let o = audio.createOscillator(),
+  let a = audio.createOscillator(),
     v = audio.createGain(),
     now = audio.currentTime;
-  o.frequency.value = 310 + count * 30;
-  o.frequency.exponentialRampToValueAtTime(1180, now + 0.12);
-  v.gain.value = 0.085;
-  v.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
-  o.connect(v).connect(audio.destination);
-  o.start();
-  o.stop(now + 0.29);
+  a.frequency.value = high ? 680 : 370;
+  a.frequency.exponentialRampToValueAtTime(high ? 1200 : 190, now + 0.18);
+  v.gain.value = 0.053;
+  v.gain.exponentialRampToValueAtTime(0.0001, now + 0.33);
+  a.connect(v).connect(audio.destination);
+  a.start();
+  a.stop(now + 0.35);
 }
-const ray = new T.Raycaster(),
-  pointer = new T.Vector2(5, 5),
-  aim = new V();
-function target() {
-  let best = null,
-    min = 0.45;
-  for (let j of jellies)
-    if (j.visible) {
-      let d = ray.ray.distanceToPoint(j.position);
-      if (d < min) {
-        best = j;
-        min = d;
-      }
+function say(msg, seconds = 4) {
+  notice = msg;
+  noticeUntil = s.t + seconds;
+  dirty = true;
+}
+function save() {
+  try {
+    localStorage.setItem(
+      saved,
+      JSON.stringify(finds.filter((f) => f.taken).map((f) => f.id)),
+    );
+  } catch {
+    say("Storage unavailable · Cargo saved for this session");
+  }
+}
+const panelTex = new T.CanvasTexture(helm.surface);
+panelTex.colorSpace = T.SRGBColorSpace;
+panelTex.generateMipmaps = false;
+panelTex.minFilter = T.LinearFilter;
+const panel = mesh(
+  cab,
+  new T.PlaneGeometry(1.88, (1.88 * H) / W),
+  new T.MeshBasicMaterial({ map: panelTex, fog: false }),
+  0,
+  -0.48,
+  -1.16,
+);
+panel.rotation.x = -0.38;
+const caption = document.createElement("canvas");
+caption.width = 1024;
+caption.height = 82;
+const captionTex = new T.CanvasTexture(caption);
+captionTex.colorSpace = T.SRGBColorSpace;
+const band = mesh(
+  cab,
+  new T.PlaneGeometry(1.3, 0.104),
+  new T.MeshBasicMaterial({ map: captionTex, fog: false, transparent: true }),
+  0,
+  -0.215,
+  -1.26,
+);
+const feed = new T.WebGLRenderTarget(480, 270),
+  lens = new T.PerspectiveCamera(80, 16 / 9, 0.09, 700);
+const monitor = mesh(
+  cab,
+  new T.PlaneGeometry(0.72, 0.405),
+  new T.MeshBasicMaterial({ map: feed.texture, fog: false }),
+  0.73,
+  0.15,
+  -1.36,
+);
+monitor.rotation.y = -0.3;
+const frame = group(cab);
+const steel = solid(0x102636),
+  trim = solid(0x304954),
+  teal = solid(0x46dccc);
+for (let side of [-1, 1]) {
+  // Swept canopy ribs flank the forward window.
+  for (let k = 0; k < 9; k++) {
+    const point = (i) =>
+      new V(side * (1.33 + 0.22 * sin((i * PI) / 9)), -0.94 + i * 0.24, -1.37);
+    bar(frame, steel, point(k), point(k + 1), 0.095);
+    if (k % 3 === 0) bar(frame, trim, point(k), point(k + 0.43), 0.112);
+    if (k === 3 || k === 6) bar(frame, teal, point(k), point(k + 0.08), 0.108);
+  }
+  bar(
+    frame,
+    steel,
+    new V(side * 1.33, -0.84, -1.37),
+    new V(side * 1.21, -0.84, 1.38),
+    0.112,
+  );
+  bar(
+    frame,
+    steel,
+    new V(side * 1.33, 1.22, -1.37),
+    new V(side * 0.95, 0.98, 1.36),
+    0.1,
+  );
+  box(frame, steel, side * 1.15, -0.72, -0.48, 0.28, 0.39, 1.63);
+  for (let i = 0; i < 4; i++)
+    box(
+      frame,
+      i === 0 ? teal : trim,
+      side * 1.15,
+      -0.515,
+      -0.9 + 0.13 * i,
+      0.15,
+      0.018,
+      0.052,
+    );
+}
+box(frame, steel, 0, -0.96, 0, 3, 0.19, 3.2);
+box(frame, steel, 0, 0.15, 1.38, 3, 2.34, 0.18);
+for (let i = -1; i <= 1; i++)
+  mesh(frame, new T.TorusGeometry(0.46, 0.044, 6, 28), trim, i, 0.06, 1.25);
+box(frame, trim, 0, 1.19, 0, 3, 0.18, 3.3);
+let bezel = box(frame, steel, 0, -0.516, -1.25, 2, 0.49, 0.089);
+bezel.rotation.x = -0.38;
+box(frame, steel, 0, -0.87, -1.22, 2.8, 0.48, 0.32);
+const beams = [];
+for (let sign of [-1, 1]) {
+  let light = new T.SpotLight(0xc4f8ff, 1, 82, 0.39, 0.7, 1.12);
+  light.position.set(sign * 0.94, -0.35, -1.36);
+  light.target.position.set(sign * 3, -3, -23);
+  cab.add(light, light.target);
+  let shaft = mesh(
+    cab,
+    new T.ConeGeometry(8, 30, 26, 1, true),
+    new T.ShaderMaterial({
+      transparent: true,
+      side: T.BackSide,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+      uniforms: { intensity: { value: 1 } },
+      vertexShader: `varying vec2 v;void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+      fragmentShader: `uniform float intensity;varying vec2 v;void main(){gl_FragColor=vec4(.31,.76,1.,intensity*pow(v.y,2.)*.067);}`,
+    }),
+  );
+  let dir = light.target.position.clone().sub(light.position).normalize();
+  shaft.position.copy(light.position).addScaledVector(dir, 15);
+  shaft.quaternion.setFromUnitVectors(new V(0, -1, 0), dir);
+  beams.push({ light, shaft });
+}
+const manipulator = group(cab),
+  rod = box(manipulator, trim, 0, 0, 0, 0.085, 0.085, 1),
+  hand = group(manipulator),
+  fingers = [];
+oval(hand, solid(0xffa336), 0, 0, 0, 0.19, 0.19, 0.19);
+for (let k = 0; k < 3; k++) {
+  let o = group(hand);
+  o.rotation.z = (TAU * k) / 3;
+  let digit = group(o, 0, 0.11, 0);
+  bar(digit, solid(0xffb046), new V(), new V(0, 0.13, -0.38), 0.072);
+  bar(
+    digit,
+    solid(0xa3cbd4),
+    new V(0, 0.13, -0.38),
+    new V(0, -0.01, -0.62),
+    0.057,
+    0.016,
+  );
+  fingers.push(digit);
+}
+function moveClaw() {
+  const start = new V(1.16, -0.94, -1.44),
+    end = new V(1.12, -0.89, -1.94);
+  let close = 0.57;
+  if (s.arm) {
+    let { item, time } = s.arm,
+      u = clamp((s.t - time) / 2.3, 0, 1),
+      f = min(u / 0.42, 1, (1 - u) / 0.42);
+    let dest = cab.worldToLocal(item.p.clone());
+    let direction = dest.clone().sub(start).normalize();
+    end.lerp(dest.addScaledVector(direction, -0.42), f * f * (3 - 2 * f));
+    close = clamp((u - 0.42) / 0.13, 0, 1);
+    if (u > 0.55) {
+      item.g.position.copy(
+        cab.localToWorld(end.clone().addScaledVector(direction, 0.42)),
+      );
+      item.g.scale.setScalar(0.54 - 0.44 * u);
     }
-  return best;
+    if (u === 1) {
+      item.taken = true;
+      item.g.visible = false;
+      s.arm = null;
+      s.goal = null;
+      save();
+      chirp(true);
+      let total = finds.filter((f) => f.taken).length;
+      say(
+        total === 12
+          ? "Survey complete · All 12 finds aboard"
+          : item.name + " aboard  ·  " + total + " / 12",
+        5,
+      );
+    }
+  }
+  hand.scale.setScalar(s.arm ? 0.91 : 0.72);
+  rod.position.lerpVectors(start, end, 0.5);
+  rod.scale.z = start.distanceTo(end);
+  rod.quaternion.setFromUnitVectors(
+    new V(0, 0, -1),
+    end.clone().sub(start).normalize(),
+  );
+  hand.position.copy(end);
+  hand.quaternion.copy(rod.quaternion);
+  fingers.forEach((f) => (f.rotation.x = 0.46 - close * 0.62));
 }
-function reset() {
-  count = 0;
-  for (let j of jellies) j.visible = true;
-  manta.visible = false;
+function brake() {
+  settle = false;
+  s.auto = false;
+  path = [];
+  vel.setScalar(0);
+  s.speed = 0;
 }
-function take(j, source) {
-  if (!playing) return;
-  if (count === 8) {
-    if (t - endTime > 3) reset();
+function plan(goal) {
+  brake();
+  let dest = goal.p.clone();
+  if (goal.id != null) dest.add(new V(0, 1, 6));
+  if (!open(dest) || !clear(dest, goal.p)) {
+    say("Approach blocked · Choose another site");
     return;
   }
-  if (!j) return;
-  count++;
-  j.visible = false;
-  pop();
-  source?.gamepad?.hapticActuators?.[0]?.pulse?.(0.45, 90);
-  if (count === 8) {
-    endTime = t;
-    (renderer.xr.isPresenting
-      ? renderer.xr.getCamera()
-      : cam
-    ).getWorldDirection(view);
-    finalAngle = Math.atan2(view.x, -view.z);
-    manta.visible = true;
+  path = route(s.p, dest);
+  if (!path.length) {
+    say("No safe route · Move into open water");
+    return;
+  }
+  s.auto = true;
+  lookX = lookY = 0;
+  say("Autopilot  ·  " + goal.name, 2.2);
+}
+function findNearest(limit, requireClear = false) {
+  let best = null;
+  for (let item of finds) {
+    let d = s.p.distanceTo(item.p);
+    if (!item.taken && d < limit && (!requireClear || clear(s.p, item.p))) {
+      limit = d;
+      best = item;
+    }
+  }
+  return best;
+}
+function act(key) {
+  if (!key || s.arm) return;
+  dirty = true;
+  if (moves.includes(key)) {
+    s.auto = false;
+    path = [];
+    return;
+  }
+  chirp();
+  switch (key) {
+    case "prev":
+    case "next":
+      brake();
+      s.goal = null;
+      s.site =
+        (s.site + stations.length + (key === "next" ? 1 : -1)) %
+        stations.length;
+      say("Course set  ·  " + stations[s.site].name + "  ·  Select Autopilot");
+      break;
+    case "pilot":
+      if (s.auto) {
+        brake();
+        say("Holding position");
+      } else plan(s.goal || stations[s.site]);
+      break;
+    case "brake":
+      brake();
+      say("Holding position", 2);
+      break;
+    case "scan":
+      s.goal = findNearest(Infinity);
+      if (s.goal) plan(s.goal);
+      else say("All 12 finds are aboard");
+      break;
+    case "claw": {
+      let item = findNearest(14, true);
+      if (!item) {
+        say("Claw range 14 m  ·  Select Find sample");
+        break;
+      }
+      brake();
+      s.arm = { item, time: s.t };
+      item.ring.visible = false;
+      say("Retrieving " + item.name, 2.3);
+      break;
+    }
+    case "lights":
+      s.lights = (s.lights + 1) % 3;
+      say(
+        ["Searchlights off", "Searchlights low", "Searchlights high"][s.lights],
+        2,
+      );
+      break;
+    case "camera":
+      s.cam = (s.cam + 1) % cams.length;
+      lastFeed = -1;
+      say(s.cam ? cams[s.cam] + " camera" : "Camera stowed", 2);
+      break;
   }
 }
-function point(c) {
+function drive(dt, sticks) {
+  if (s.arm) return;
+  let input = (k) => Number(s.held.has(k)),
+    thrust = input("forward") - input("reverse") + sticks.forward;
+  let steer = input("right") - input("left") + sticks.turn,
+    up = input("rise") - input("dive") + sticks.up;
+  if (thrust || steer || up) {
+    s.auto = false;
+    settle = false;
+  }
+  if (s.auto) {
+    let v = path[0].clone().sub(s.p),
+      dist = v.length(),
+      flat = Math.hypot(v.x, v.z);
+    heading = flat > 0.05 ? Math.atan2(-v.x, -v.z) : s.yaw;
+    if (path.length === 1 && dist < 14) heading = 0;
+    let delta = heading - s.yaw;
+    s.yaw += clamp(Math.atan2(sin(delta), cos(delta)), -dt * 0.62, dt * 0.62);
+    let step = min(
+      dist,
+      dt *
+        min(path.length === 1 ? max(1, dist * 1.6) : 15, s.speed + dt * 7, 15),
+    );
+    if (dist > 0.001) s.p.addScaledVector(v, step / dist);
+    s.speed = step / dt;
+    if (dist <= step + 0.001) {
+      s.p.copy(path.shift());
+      if (!path.length) {
+        brake();
+        settle = true;
+        chirp(true);
+        say(
+          s.goal
+            ? "In range  ·  Use the claw"
+            : stations[s.site].name + "  ·  Station keeping",
+        );
+      }
+    }
+  } else {
+    if (settle) {
+      let delta = Math.atan2(-sin(s.yaw), cos(s.yaw));
+      s.yaw += clamp(delta, -dt * 0.62, dt * 0.62);
+      if (abs(delta) < 0.01) settle = false;
+    }
+    s.yaw -= clamp(steer, -1, 1) * dt * 0.78;
+    let speed = clamp(thrust, -1, 1) * (thrust > 0 ? 11 : 6);
+    vel.lerp(
+      new V(-sin(s.yaw) * speed, clamp(up, -1, 1) * 8, -cos(s.yaw) * speed),
+      1 - Math.exp(-4.8 * dt),
+    );
+    let before = s.p.clone();
+    for (let k of ["y", "x", "z"]) {
+      let value = s.p[k];
+      s.p[k] += vel[k] * dt;
+      if (!open(s.p)) {
+        s.p[k] = value;
+        vel[k] = 0;
+        if (thrust || up) say("Proximity stop · Change course", 1);
+      }
+    }
+    s.speed = before.distanceTo(s.p) / dt;
+  }
+}
+
+// The same control layout drives pointer, touch, and tracked-controller input.
+function resize() {
+  if (renderer.xr.isPresenting) return;
+  let w = innerWidth,
+    h = innerHeight;
+  portrait = w / h < 1.16;
+  screen.width = portrait ? 1150 : W;
+  screen.height = portrait ? 660 : H;
+  let helmWidth = min(w, h * 1.58);
+  if (portrait) helmWidth = min(w, h * 0.77);
+  screen.style.width = helmWidth + "px";
+  cam.aspect = w / h;
+  cam.fov = portrait ? 82 : 70;
+  cam.setViewOffset(
+    w,
+    h,
+    0,
+    screen.getBoundingClientRect().height * 0.41,
+    w,
+    h,
+  );
+  cam.updateProjectionMatrix();
+  renderer.setPixelRatio(min(devicePixelRatio, 1.45));
+  renderer.setSize(w, h);
+  dirty = true;
+}
+window.addEventListener("resize", resize);
+resize();
+function hit(e) {
+  let rect = screen.getBoundingClientRect(),
+    x = ((e.clientX - rect.left) * screen.width) / rect.width,
+    y = ((e.clientY - rect.top) * screen.height) / rect.height;
+  if (portrait) {
+    if (y < H) {
+      if (x < 439) x = (x * 416) / 439;
+      else x = 416 + ((x - 439) * 602) / 711;
+    } else {
+      y -= H;
+      if (x < 610) return null;
+      x = 1018 + ((x - 610) * 542) / 540;
+    }
+  }
+  return helm.hit(x, y);
+}
+function paint(vr) {
+  helm.draw(s);
+  panelTex.needsUpdate = true;
+  let msg =
+    s.t < noticeUntil
+      ? notice
+      : s.auto
+        ? "Transit  ·  " + (s.goal || stations[s.site]).name
+        : s.nearest
+          ? s.nearest.name + "  ·  Claw ready"
+          : "";
+  if (vr) {
+    band.visible = !!msg;
+    let c = caption.getContext("2d");
+    c.clearRect(0, 0, 1024, 82);
+    c.fillStyle = "#031828e0";
+    c.fillRect(0, 0, 1024, 82);
+    c.fillStyle = "#adfff4";
+    c.font = "bold 36px Arial";
+    c.textAlign = "center";
+    c.fillText(msg, 512, 54);
+    captionTex.needsUpdate = true;
+  } else {
+    $("#message").hidden = !msg;
+    $("#message").textContent = msg;
+    ctx.clearRect(0, 0, screen.width, screen.height);
+    if (!portrait) ctx.drawImage(helm.surface, 0, 0);
+    else {
+      ctx.fillStyle = "#0c202f";
+      ctx.fillRect(0, 0, 1150, 660);
+      ctx.drawImage(helm.surface, 0, 0, 416, H, 0, 0, 439, H);
+      ctx.drawImage(helm.surface, 416, 0, 602, H, 439, 0, 711, H);
+      ctx.drawImage(helm.surface, 1018, 0, 542, H, 610, H, 540, H);
+      ctx.fillStyle = "#76ffde";
+      ctx.font = "bold 38px Arial";
+      ctx.fillText("DIVE COMPUTER", 35, 403);
+      ctx.fillStyle = "#cfecff";
+      ctx.font = "34px Arial";
+      ctx.fillText("Hold arrows to pilot", 35, 468);
+      ctx.fillText("Drag glass to look", 35, 522);
+      ctx.fillStyle = "#ffbd5e";
+      ctx.fillText("Claw reach   /   14 m", 35, 599);
+    }
+  }
+  dirty = false;
+  lastPaint = s.t;
+}
+function press(id, key) {
+  if (key) {
+    holds.set(id, key);
+    act(key);
+  }
+}
+screen.onpointerdown = (e) => {
+  sound();
+  screen.setPointerCapture(e.pointerId);
+  press(e.pointerId, hit(e));
+};
+screen.onpointermove = (e) => {
+  let k = hit(e);
+  if (s.hover !== k) {
+    s.hover = k;
+    dirty = true;
+  }
+};
+screen.onpointerleave = () => {
+  s.hover = null;
+};
+screen.onlostpointercapture =
+  screen.onpointercancel =
+  screen.onpointerup =
+    (e) => holds.delete(e.pointerId);
+view.onpointerdown = (e) => {
+  sound();
+  view.setPointerCapture(e.pointerId);
+  drag = [e.clientX, e.clientY, lookX, lookY];
+};
+view.onpointermove = (e) => {
+  if (!drag) return;
+  lookX = drag[2] + (e.clientX - drag[0]) * 0.005;
+  lookY = clamp(drag[3] + (e.clientY - drag[1]) * 0.005, -1.34, 1.34);
+};
+view.onpointerup = view.onpointercancel = () => (drag = null);
+view.ondblclick = () => (lookX = lookY = 0);
+const bindings = {
+  KeyW: "forward",
+  KeyS: "reverse",
+  KeyD: "right",
+  KeyA: "left",
+  KeyQ: "rise",
+  KeyE: "dive",
+  KeyF: "claw",
+  Space: "brake",
+  KeyC: "camera",
+  KeyL: "lights",
+  KeyP: "pilot",
+  KeyN: "scan",
+  ArrowLeft: "prev",
+  ArrowRight: "next",
+};
+window.onkeydown = (e) => {
+  if (
+    $("#guide").open ||
+    !bindings[e.code] ||
+    e.ctrlKey ||
+    e.metaKey ||
+    e.altKey
+  )
+    return;
+  e.preventDefault();
+  if (e.repeat) return;
+  sound();
+  press(e.code, bindings[e.code]);
+};
+window.onkeyup = (e) => holds.delete(e.code);
+window.onblur = () => {
+  holds.clear();
+  drag = null;
+  brake();
+};
+$("#help").onclick = () => {
+  brake();
+  holds.clear();
+  $("#log").replaceChildren(
+    ...finds.map((i) => {
+      let li = document.createElement("li");
+      li.textContent = i.taken
+        ? "✓ " + i.name
+        : "○  Unknown " + String(i.id + 1).padStart(2, "0");
+      return li;
+    }),
+  );
+  $("#guide").showModal();
+};
+$("#back").onclick = () => $("#guide").close();
+$("#reset").onclick = () => {
+  if (!confirm("Return all collected objects to the sea?")) return;
+  s.arm = null;
+  s.goal = null;
+  for (let f of finds) {
+    f.taken = false;
+    f.ring.visible = true;
+    f.g.position.copy(f.p);
+    f.g.scale.setScalar(1);
+  }
+  save();
+  $("#guide").close();
+  say("Collection reset");
+};
+function aim(c) {
+  c.updateWorldMatrix(true, false);
   ray.ray.origin.setFromMatrixPosition(c.matrixWorld);
   ray.ray.direction.set(0, 0, -1).transformDirection(c.matrixWorld);
-  return target();
+  let result = ray.intersectObject(panel, false)[0];
+  return result
+    ? {
+        key: helm.hit(result.uv.x * W, (1 - result.uv.y) * H),
+        distance: result.distance,
+      }
+    : null;
 }
-const hands = [0, 1].map((i) => {
+const controllers = [0, 1].map((i) => {
   let c = renderer.xr.getController(i);
-  scene.add(c);
-  let line = mesh(
-    stem,
-    new T.MeshBasicMaterial({
-      color: 0xadfff4,
-      transparent: true,
-      opacity: 0.65,
-    }),
-    c,
-  );
-  line.rotation.x = PI / 2;
-  let dot = mesh(ball, flat(0xffec98), c);
-  dot.scale.setScalar(0.025);
-  c.addEventListener("select", (e) => take(point(c), e.data));
-  return { c, line, dot };
+  cab.add(c);
+  let laser = box(c, solid(0x58eadb), 0, 0, -1, 0.002, 0.002, 2);
+  let dot = oval(c, solid(0xffc065), 0, 0, -2, 0.012, 0.012, 0.012);
+  c.addEventListener("selectstart", (e) => {
+    let hit = aim(c);
+    if (hit?.key) {
+      press(c, hit.key);
+      e.data.gamepad?.hapticActuators?.[0]?.pulse?.(0.36, 70);
+    } else if (s.nearest) act("claw");
+  });
+  c.addEventListener("selectend", () => holds.delete(c));
+  c.addEventListener("squeezestart", () => act("brake"));
+  c.addEventListener("disconnected", () => holds.delete(c));
+  return { c, laser, dot };
 });
-let yaw = 0,
-  pitch = 0,
-  drag;
-function mouse(e) {
-  pointer.set(
-    (2 * e.clientX) / innerWidth - 1,
-    1 - (2 * e.clientY) / innerHeight,
-  );
-  ray.setFromCamera(pointer, cam);
-  return target();
-}
-canvas.onpointerdown = (e) => {
-  if (!playing) return;
-  canvas.setPointerCapture(e.pointerId);
-  drag = { x: e.clientX, y: e.clientY, yaw, pitch };
-};
-canvas.onpointermove = (e) => {
-  if (!playing) return;
-  if (drag) {
-    yaw = drag.yaw + (e.clientX - drag.x) * 0.005;
-    pitch = T.MathUtils.clamp(
-      drag.pitch + (e.clientY - drag.y) * 0.005,
-      -1.4,
-      1.4,
-    );
-    cam.rotation.set(pitch, yaw, 0, "YXZ");
-    cam.updateMatrixWorld();
+function vrInput(input) {
+  s.hover = null;
+  for (let { c, laser, dot } of controllers)
+    if (c.visible) {
+      let h = aim(c),
+        d = h ? h.distance : 1.46;
+      laser.scale.z = d;
+      laser.position.z = -d / 2;
+      dot.position.z = -d + 0.01;
+      dot.visible = !!h;
+      if (h?.key) s.hover = h.key;
+    }
+  for (let source of renderer.xr.getSession().inputSources) {
+    let pad = source.gamepad;
+    if (!pad || pad.axes.length < 2) continue;
+    let dead = (a) => (abs(a) > 0.18 ? a : 0);
+    let x = dead(pad.axes.at(-2)),
+      y = -dead(pad.axes.at(-1));
+    if (pad.buttons[1]?.pressed) input.up += y;
+    else input.forward += y;
+    input.turn += x;
   }
-  canvas.style.cursor = mouse(e) ? "pointer" : "grab";
-};
-canvas.onpointerup = (e) => {
-  if (drag && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 8)
-    take(mouse(e));
-  drag = null;
-};
-canvas.onpointercancel = () => (drag = null);
-function start(vr) {
-  reset();
-  playing = true;
-  $("header").hidden = $("footer").hidden = true;
-  $("#status").hidden = vr;
 }
-$("#play").onclick = () => {
-  sound();
-  start(false);
-};
 if (navigator.xr)
   navigator.xr
     .isSessionSupported("immersive-vr")
-    .then((ok) => {
-      if (ok) {
-        $("#vr").hidden = false;
-        $("#play").textContent = "Play on screen";
-        $("#help").textContent =
-          "Point and pull either trigger in VR · Drag and tap on screen";
-      }
-    })
+    .then((ok) => ($("#vr").hidden = !ok))
     .catch(() => {});
 $("#vr").onclick = async () => {
+  sound();
   try {
-    sound();
-    const session = await navigator.xr.requestSession("immersive-vr", {
-      requiredFeatures: ["local-floor"],
-    });
+    let session = await navigator.xr.requestSession("immersive-vr");
+    cam.clearViewOffset();
+    cam.position.set(0, 0, 0);
+    cam.rotation.set(0, 0, 0);
     await renderer.xr.setSession(session);
-    start(true);
-  } catch (e) {
-    $("#help").textContent =
-      "Could not enter VR. Allow headset access and try again.";
+    holds.clear();
+    brake();
+    dirty = true;
+    say("Point at the helm and pull the trigger", 6);
+  } catch {
+    resize();
+    say("VR unavailable · Check headset permissions");
   }
 };
 renderer.xr.addEventListener("sessionend", () => {
-  playing = false;
-  reset();
-  $("header").hidden = $("footer").hidden = false;
-  cam.position.set(0, 1.55, 0);
-  cam.rotation.set(0, 0, 0);
-  yaw = pitch = 0;
-  resize();
+  holds.clear();
+  brake();
+  cam.position.set(0, 0, 0);
+  cam.quaternion.identity();
+  s.hover = null;
+  lookX = lookY = 0;
+  requestAnimationFrame(resize);
 });
-const view = new V(),
-  eye = new V(),
-  delta = new V();
-let prev = 0;
-reset();
-renderer.setAnimationLoop((ms) => {
-  t += Math.min(0.05, Math.max(0, (ms - prev) / 1000));
-  prev = ms;
-  time.value = t;
+const directions = [
+  null,
+  [-1, 0, 0],
+  [1, 0, 0],
+  [0, -1, 0],
+  [0, 1, 0],
+  [0, 0, 1],
+  [0, -0.25, -1],
+];
+const displayScene = new T.Scene(),
+  displayCamera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 2);
+mesh(
+  displayScene,
+  new T.PlaneGeometry(2, 2),
+  new T.MeshBasicMaterial({ map: feed.texture }),
+  0,
+  0,
+  -1,
+);
+function updateFeed(vr) {
+  if (s.t - lastFeed < (vr ? 0.105 : 0.075)) return;
+  lastFeed = s.t;
+  let dir = new V(...directions[s.cam]).applyQuaternion(cab.quaternion);
+  lens.position.copy(s.p);
+  lens.up.set(0, 1, 0);
+  if (s.cam === 3 || s.cam === 4)
+    lens.up.set(0, 0, -1).applyQuaternion(cab.quaternion);
+  if (s.cam === 6) {
+    lens.position.add(new V(0.24, 0.29, -0.95).applyQuaternion(cab.quaternion));
+    if (s.arm || s.nearest)
+      dir.copy((s.arm?.item || s.nearest).p).sub(lens.position);
+  }
+  lens.lookAt(dir.add(lens.position));
+  const saved = renderer.getRenderTarget();
+  renderer.xr.enabled = false;
+  manipulator.visible = s.cam === 6;
+  frame.visible = panel.visible = band.visible = monitor.visible = false;
+
+  let prev = controllers.map(({ c }) => c.visible);
+  controllers.forEach(({ c }) => (c.visible = false));
+  renderer.setRenderTarget(feed);
+  renderer.render(scene, lens);
+  renderer.setRenderTarget(saved);
+  controllers.forEach(({ c }, i) => {
+    c.visible = prev[i];
+  });
+  renderer.xr.enabled = true;
+  manipulator.visible = true;
+}
+function displayFeed() {
+  let w = min(innerWidth * 0.38, innerHeight * 0.47),
+    h = (w * 9) / 16,
+    x = innerWidth - w - 20,
+    y = innerHeight - h - min(innerHeight * 0.21, 80);
+  renderer.autoClear = false;
+  renderer.setViewport(x, y, w, h);
+  renderer.render(displayScene, displayCamera);
+  renderer.setViewport(0, 0, innerWidth, innerHeight);
+  renderer.autoClear = true;
+}
+let previous;
+say("Select Autopilot for the wreck  ·  Find sample for salvage", 7);
+function step(ms) {
+  const dt = clamp((ms - (previous ?? ms)) / 1000, 0.001, 0.08);
+  previous = ms;
   const vr = renderer.xr.isPresenting;
-  dust.position.y = sin(t * 0.24) * 1.3;
-  dust.rotation.y = t * 0.012;
-  fish.forEach((f, i) => {
-    let a = t * (i < 17 ? 0.21 : -0.16) + i * 0.105,
-      r = 5 + (i % 6) * 0.46;
-    f.position.set(
-      r * sin(a),
-      2.55 + 0.68 * sin(i * 61) + 0.21 * sin(t + i),
-      -r * cos(a),
-    );
-    f.rotation.y = -a + (i < 17 ? 0 : PI) + sin(7 * t + i) * 0.14;
-  });
-  jellies.forEach((j, i) => {
-    let a =
-        [0, -0.65, 0.64, -1.36, 1.42, 2.18, -2.35, 3.08][i] +
-        0.09 * sin(0.45 * t + i),
-      r = 3.05 + 0.52 * cos(i * 3 + t * 0.32);
-    j.position.set(
-      r * sin(a),
-      [1.54, 2.18, 1.26, 1.73, 2.4, 1.64, 2.23, 1.34][i] +
-        0.17 * sin(1.44 * t + i),
-      -r * cos(a),
-    );
-    j.scale.setScalar(0.95 + 0.06 * sin(3 * t + i));
-    j.rotation.y = t * 0.32;
-    j.userData.light.scale.setScalar(1.45);
-  });
-  cam.updateMatrixWorld();
-  if (vr) {
-    for (let { c, line, dot } of hands)
-      if (c.visible) {
-        let j = point(c),
-          len = j
-            ? Math.max(0.03, ray.ray.origin.distanceTo(j.position) - 0.23)
-            : 2.2;
-        line.scale.set(0.004, len, 0.004);
-        line.position.z = -len / 2;
-        dot.position.z = -len;
-        dot.visible = !!j;
-        if (j) j.userData.light.scale.setScalar(2.3);
-      }
-  } else {
-    ray.setFromCamera(pointer, cam);
-    let j = target();
-    if (j) j.userData.light.scale.setScalar(2.3);
+  s.t += dt;
+  s.held = new Set(holds.values());
+  let input = { turn: 0, up: 0, forward: 0 };
+  if (vr) vrInput(input);
+  else cam.rotation.set(lookY, lookX, 0, "YXZ");
+  if (!$("#guide").open) drive(dt, input);
+  cab.position.copy(s.p);
+  cab.rotation.y = s.yaw;
+  cab.updateMatrixWorld(true);
+  if (engine) {
+    engine.frequency.value = 42 + s.speed * 2;
+    gain.gain.value = 0.014 + s.speed * 0.0019;
   }
-  panel.visible = vr && playing;
-  if (playing) {
-    if (vr) renderer.xr.updateCamera(cam);
-    const camera = vr ? renderer.xr.getCamera() : cam;
-    camera.getWorldPosition(eye);
-    camera.getWorldDirection(view);
-    let smallest = 10,
-      angle = 0;
-    for (let j of jellies)
-      if (j.visible) {
-        delta.copy(j.position).sub(eye);
-        let a = Math.atan2(
-          view.x * delta.z - view.z * delta.x,
-          view.x * delta.x + view.z * delta.z,
-        );
-        if (Math.abs(a) < smallest) {
-          smallest = Math.abs(a);
-          angle = a;
-        }
-      }
-    const hint =
-      smallest < Math.min(0.49, cam.aspect * 0.55) || (vr && smallest < 0.49)
-        ? ""
-        : angle < 0
-          ? "  ·  ← Turn left"
-          : "  ·  Turn right →";
-    status(
-      count === 8
-        ? t - endTime < 3
-          ? "The manta has arrived!"
-          : (vr ? "Pull trigger" : "Tap") + " to dive again"
-        : count +
-            " / 8" +
-            (hint ||
-              (vr ? "  ·  Aim and pull trigger" : "  ·  Drag to look around")),
-    );
-    panel.position.copy(eye).addScaledVector(view, 2);
-    panel.position.y -= 0.73;
-    panel.quaternion.copy(camera.quaternion);
-    if (count === 8) {
-      let a = finalAngle - 0.33 + (t - endTime) * 0.35;
-      manta.position.set(4.8 * sin(a), 2.86 + 0.42 * sin(a * 2), -4.8 * cos(a));
-      manta.rotation.y = -PI / 2 - a;
-      wings.forEach(
-        (w, i) => (w.rotation.z = (i ? 1 : -1) * 0.35 * sin(t * 2)),
-      );
-    }
+  for (let { light, shaft } of beams) {
+    light.intensity = [0, 78, 239][s.lights];
+    shaft.visible = s.lights > 0;
+    shaft.material.uniforms.intensity.value = s.lights * 0.55;
   }
+  tickOcean(s.t, s.p);
+  moveClaw();
+  s.nearest = findNearest(14, true);
+  if (s.cam) updateFeed(vr);
+  frame.visible = panel.visible = vr;
+  monitor.visible = vr && s.cam !== 0;
+  band.visible = vr && (s.t < noticeUntil || s.auto || !!s.nearest);
+  if (dirty || s.t - lastPaint > 0.105) paint(vr);
   renderer.render(scene, cam);
-});
+  if (!vr && s.cam) displayFeed();
+}
+renderer.setAnimationLoop(step);

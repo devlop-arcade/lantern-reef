@@ -1,17 +1,219 @@
-<!doctype html><html lang="en"><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lantern Reef</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#031831;color:white;font:16px system-ui;overflow:hidden;text-align:center}
-canvas{display:block;touch-action:none;cursor:crosshair}
-header,footer{position:absolute;width:100%;pointer-events:none;text-shadow:0 3px 15px #00172e}
-header{padding:5vh 10px 10vh;background:linear-gradient(#02193299,transparent)}
-small{font:bold 11px system-ui;letter-spacing:4px;color:#abfff7}
-h1{font:normal clamp(43px,8vw,100px)/1 Georgia;letter-spacing:-.045em;margin:12px 0}
-footer{bottom:0;padding:12vh 15px 5vh;background:linear-gradient(transparent,#011229ee)}
-button{border:1px solid #aaf5f888;border-radius:40px;padding:15px 26px;background:#03203cc9;color:white;font:bold 16px system-ui;cursor:pointer;pointer-events:auto;margin:4px}
-button:hover{filter:brightness(1.2)}#vr,button:only-child,#vr[hidden]+button{color:#052843;background:#79ffdc}
-p{margin:12px auto;max-width:540px;text-wrap:balance}#status{position:absolute;top:4%;left:50%;transform:translateX(-50%);background:#002039be;border:1px solid #83ffff55;border-radius:30px;padding:10px 20px;pointer-events:none;white-space:nowrap}
-</style>
-<header><small>✧　 A WEBXR DIVE 　✧</small><h1>Lantern Reef</h1></header>
-<footer><p id="info">Gather eight glowing jellyfish to summon the giant manta.</p><button id="vr" hidden>Enter VR</button><button id="play">Dive in</button><p id="help">Drag to look around · Tap a jellyfish to collect it</p></footer>
-<div id="status" hidden></div>
-<script>/*GAME*/</script></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>Lantern Reef · Deep Sea Explorer</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #020a11;
+        color: #e2faff;
+        overflow: hidden;
+        font:
+          14px system-ui,
+          sans-serif;
+        touch-action: none;
+        user-select: none;
+      }
+      canvas {
+        display: block;
+      }
+      #view {
+        position: fixed;
+        inset: 0;
+        cursor: grab;
+      }
+      #view:active {
+        cursor: grabbing;
+      }
+      #glass {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        background: radial-gradient(
+          ellipse at 50% 40%,
+          transparent 53%,
+          #02132188 95%
+        );
+        box-shadow:
+          inset 0 0 0 5px #07121b,
+          inset 0 0 0 7px #477080;
+      }
+      header {
+        position: fixed;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        top: 0;
+        width: 100%;
+        padding: 17px 22px;
+        background: linear-gradient(#061a29d9, transparent);
+        pointer-events: none;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-weight: 780;
+        font-size: 17px;
+        letter-spacing: 3px;
+        text-shadow: 0 2px 6px #051930;
+      }
+      .brand svg {
+        width: 38px;
+        height: 38px;
+      }
+      button {
+        pointer-events: auto;
+        border: 1px solid #88dbe98c;
+        border-radius: 9px;
+        background: #082336de;
+        color: #b9f7ff;
+        font: bold 13px system-ui;
+        padding: 10px 16px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #194456;
+      }
+      #vr {
+        background: #79f4db;
+        color: #09283a;
+      }
+      #right {
+        margin-left: auto;
+        display: flex;
+        gap: 8px;
+      }
+      #helm {
+        position: fixed;
+        left: 50%;
+        transform: translateX(-50%);
+        bottom: 0;
+        cursor: pointer;
+      }
+      #message {
+        position: fixed;
+        pointer-events: none;
+        top: 14%;
+        left: 50%;
+        transform: translateX(-50%);
+        border: 1px solid #94f3ef5c;
+        background: #021727da;
+        color: #ceffff;
+        padding: 9px 16px;
+        text-align: center;
+        border-radius: 8px;
+        font-size: 14px;
+        width: max-content;
+        max-width: 85vw;
+      }
+      dialog {
+        background: #071e2d;
+        color: #c7e7ed;
+        max-width: min(440px, 95vw);
+        border: 1px solid #437f91;
+        border-radius: 16px;
+        padding: 20px 27px;
+        line-height: 1.5;
+      }
+      dialog::backdrop {
+        background: #0009;
+      }
+      h2,
+      b {
+        color: #81ecd9;
+      }
+      h2 {
+        margin: 0;
+      }
+      #log {
+        columns: 2;
+        font-size: 13px;
+        padding: 0;
+        list-style: none;
+      }
+      @media (max-width: 640px) {
+        header {
+          padding: 14px;
+          gap: 4px;
+        }
+        .brand {
+          font-size: 12px;
+          letter-spacing: 1px;
+          gap: 5px;
+        }
+        .brand svg {
+          width: 25px;
+        }
+        button {
+          font-size: 12px;
+          padding: 8px;
+        }
+        #message {
+          font-size: 12px;
+        }
+        #right {
+          gap: 5px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="glass"></div>
+    <header>
+      <div class="brand">
+        <svg
+          viewBox="0 0 40 40"
+          fill="none"
+          stroke="#83ffdf"
+          stroke-width="2.4"
+        >
+          <circle cx="20" cy="20" r="18" />
+          <path
+            d="M5 22Q11 17 18 22T35 22M8 28Q13 24 19 28T32 28M20 6V17M15 12L20 17L25 12"
+          /></svg
+        >LANTERN REEF
+      </div>
+      <div id="right">
+        <button id="vr" hidden>Enter VR</button
+        ><button id="help">Dive log &amp; help</button>
+      </div>
+    </header>
+    <div id="message" hidden></div>
+    <canvas id="helm" aria-label="Submarine controls"></canvas>
+    <dialog id="guide">
+      <h2>Captain’s log</h2>
+      <p>
+        Choose a dive site with the arrows. <b>Autopilot</b> takes you there.
+        Select <b>Find sample</b> to approach the closest uncollected object.
+        Once the claw lights up, grab it.
+      </p>
+      <p>
+        Hold the helm controls to steer. Drag the window to look around. On a
+        keyboard use <b>W/S</b> for thrust, <b>A/D</b> to turn, <b>Q/E</b> to
+        rise or dive, <b>Space</b> to brake, <b>F</b> for the claw, <b>C</b> for
+        cameras and <b>L</b> for lights.
+      </p>
+      <p>
+        In VR, point and trigger with either controller. Hold the trigger on a
+        helm control or use either stick to steer and drive. Hold grip with the
+        stick to change depth. Grip alone brakes autopilot.
+      </p>
+      <ul id="log"></ul>
+      <button id="back">Return to helm</button>
+      <button id="reset">Reset collection</button>
+    </dialog>
+    <script>
+      /*GAME*/
+    </script>
+  </body>
+</html>
