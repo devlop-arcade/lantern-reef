@@ -134,6 +134,10 @@
       h2 {
         margin: 0;
       }
+      #log li {
+        break-inside: avoid;
+        margin-bottom: 10px;
+      }
       #log {
         columns: 2;
         font-size: 13px;
@@ -164,6 +168,30 @@
           gap: 5px;
         }
       }
+      body.blackout::after {
+        content: "";
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        background: #000;
+        opacity: var(--fade);
+        pointer-events: none;
+      }
+      #message {
+        border-radius: 4px;
+        background: #01181fbd;
+        padding: 7px 14px;
+        top: 11%;
+      }
+      @media (max-width: 640px) {
+        .brand {
+          font-size: 0;
+        }
+        #message {
+          max-width: 92vw;
+          top: 16%;
+        }
+      }
     </style>
   </head>
   <body>
@@ -184,7 +212,8 @@
         >LANTERN REEF
       </div>
       <div id="right">
-        <button id="vr" hidden>Enter VR</button
+        <button id="aft">Look aft</button
+        ><button id="vr" hidden>Enter VR</button
         ><button id="help">Dive log &amp; help</button>
       </div>
     </header>
@@ -193,24 +222,33 @@
     <dialog id="guide">
       <h2>Captain’s log</h2>
       <p>
-        Choose a dive site with the arrows. <b>Autopilot</b> takes you there.
-        Select <b>Find sample</b> to approach the closest uncollected object.
-        Once the claw lights up, grab it.
+        <b>Next Item</b> follows a sonar signal. At a distance of 12 m or less,
+        press <b>Scan</b>. Dense layers require holding Scan, and some echoes
+        need a second tap. The screen identifies your find. Select the
+        illuminated <b>Claw</b> and follow the prompt to hold, pulse, twist or
+        time the release.
       </p>
       <p>
-        Hold the helm controls to steer. Drag the window to look around. On a
-        keyboard use <b>W/S</b> for thrust, <b>A/D</b> to turn, <b>Q/E</b> to
-        rise or dive, <b>Space</b> to brake, <b>F</b> for the claw, <b>C</b> for
-        cameras and <b>L</b> for lights.
+        Tap the station name to change your destination and select
+        <b>Go to site</b>. Hold the small stick’s arrows to drive, its center to
+        stop, and + or − to rise or dive. Drag the window to look around.
+        Double-click to face forward.
       </p>
       <p>
-        In VR, point and trigger with either controller. Hold the trigger on a
-        helm control or use either stick to steer and drive. Hold grip with the
-        stick to change depth. Grip alone brakes autopilot.
+        In VR aim and pull either trigger. Use either thumbstick to drive or
+        hold grip and move it vertically for depth. Squeeze grip to brake.
+      </p>
+      <p>
+        <b>Keyboard</b> · WASD to steer, Q/E to rise or dive, Space to stop, N
+        for Next Item, R to scan, F for claw, C for camera, L for lights. Use
+        left/right arrows to select a station and P for autopilot.
+      </p>
+      <p>
+        <b>Reset the expedition</b> · Look behind the seat, break the glass,
+        then grab the red lever and pull down or hold it. This clears all cargo.
       </p>
       <ul id="log"></ul>
       <button id="back">Return to helm</button>
-      <button id="reset">Reset collection</button>
     </dialog>
     <script>
       /*GAME*/

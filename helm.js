@@ -1,4 +1,9 @@
-import { V, TAU, PI, cos, sin, finds, sites, min, max } from "./ocean.js";
+import { sites, finds, TAU, PI, cos, sin, clamp } from "./ocean.js";
+import { Vector3 } from "three";
+export const stations = sites.map(([name, x, y, z]) => ({
+  name,
+  p: new Vector3(x, y, z),
+}));
 export const cams = [
   "Off",
   "Port",
@@ -9,260 +14,433 @@ export const cams = [
   "Claw",
 ];
 export const moves = ["left", "right", "forward", "reverse", "rise", "dive"];
-export const stations = sites.map(([name, x, y, z]) => ({
-  name,
-  p: new V(x, y, z),
-}));
-export const W = 1560,
-  H = 330;
-const cyan = "#77f5e4",
-  ice = "#d3faff",
-  gray = "#8cabbf",
-  gold = "#ffbe5b",
-  night = "#071622";
+export const W = 1664,
+  H = 252;
+const mint = "#7effdc",
+  amber = "#ffc773",
+  dim = "#779a9b",
+  white = "#dfebdf";
 export function makeHelm() {
   const surface = document.createElement("canvas");
   surface.width = W;
   surface.height = H;
-  const c = surface.getContext("2d"),
-    buttons = [];
-  function panel(x, y, w, h, r, fill, line, thick = 2) {
+  const c = surface.getContext("2d");
+  let controls = [];
+  const grad = (y, h, ...colors) => {
+    let g = c.createLinearGradient(0, y, 0, y + h);
+    colors.forEach((v, i) => g.addColorStop(i / (colors.length - 1), v));
+    return g;
+  };
+  function rect(x, y, w, h, r, col, line, lw = 2) {
     c.beginPath();
     c.roundRect(x, y, w, h, r);
-    c.fillStyle = fill;
+    c.fillStyle = col;
     c.fill();
     if (line) {
+      c.lineWidth = lw;
       c.strokeStyle = line;
-      c.lineWidth = thick;
       c.stroke();
     }
   }
-  function label(
-    text,
+  function text(
+    str,
     x,
     y,
     size,
-    color = ice,
+    color = white,
     align = "center",
-    mono = false,
+    face = "monospace",
   ) {
-    c.font =
-      "bold " + size + "px " + (mono ? "monospace" : "Arial, sans-serif");
+    c.font = "bold " + size + "px " + face;
+    c.fillStyle = color;
     c.textAlign = align;
     c.textBaseline = "middle";
-    c.fillStyle = color;
-    c.fillText(text, x, y);
+    c.fillText(str, x, y);
   }
-  function disk(x, y, r, fill, stroke) {
-    c.beginPath();
-    c.arc(x, y, r, 0, TAU);
-    if (fill) {
-      c.fillStyle = fill;
-      c.fill();
-    }
-    if (stroke) {
-      c.strokeStyle = stroke;
-      c.lineWidth = 2;
-      c.stroke();
-    }
-  }
-  function line(x, y, u, v, color, w = 2) {
+  function line(x, y, u, v, col, w = 2) {
+    c.strokeStyle = col;
+    c.lineWidth = w;
     c.beginPath();
     c.moveTo(x, y);
     c.lineTo(u, v);
-    c.strokeStyle = color;
-    c.lineWidth = w;
     c.stroke();
   }
-  function button(
-    key,
-    x,
-    y,
-    w,
-    h,
-    title,
-    color = ice,
-    active = false,
-    size = 23,
-  ) {
-    let hover = state.hover === key || state.held.has(key);
-    let tint = active ? color : hover ? "#285261" : "#183344";
-    panel(x, y + 5, w, h, 11, "#02080e");
-    panel(x, y, w, h, 11, tint, active ? color : hover ? cyan : "#386072");
-    label(title, x + w / 2, y + h / 2 + 1, size, active ? night : color);
-    buttons.push({ key, x, y, w, h });
+  function disk(x, y, r, col, border, lw = 2) {
+    c.beginPath();
+    c.arc(x, y, r, 0, TAU);
+    c.fillStyle = col;
+    c.fill();
+    if (border) {
+      c.lineWidth = lw;
+      c.strokeStyle = border;
+      c.stroke();
+    }
   }
-  let state;
+  const hot = (key, x, y, w, h) => controls.push({ key, x, y, w, h });
+  function bolt(x, y) {
+    disk(x, y, 8, "#101918", "#65747b");
+    disk(x, y - 1, 6, grad(y - 7, 13, "#a7b8bc", "#425355"));
+    line(x - 4, y + 2, x + 4, y - 3, "#21272c", 2.5);
+  }
+  // Draw the actual triangle mesh as a rotating sonar silhouette with a wire overlay.
+  function model(f, u, time) {
+    c.save();
+    c.translate(685, 127);
+    const t = 0.76 * sin(time * 0.93),
+      range = 168 * u - 84;
+    c.beginPath();
+    c.rect(-77, -84, 154, range + 84);
+    c.clip();
+    for (const o of f.obj.children) {
+      let a = o.geometry.attributes.position;
+      c.beginPath();
+      for (let i = 0; i < a.count; i++) {
+        let x = a.getX(i),
+          y = -a.getY(i) * 100,
+          z = a.getZ(i);
+        let px = (x * cos(t) + z * sin(t)) * 99;
+        if (i % 3 === 0) c.moveTo(px, y);
+        else c.lineTo(px, y);
+        if (i % 3 === 2) c.closePath();
+      }
+      c.lineWidth = 0.95;
+      c.strokeStyle = "#78ffdc";
+      c.stroke();
+    }
+    c.restore();
+    if (u < 1) line(614, 127 + range, 756, 127 + range, mint, 3);
+  }
   function draw(s) {
-    state = s;
-    buttons.length = 0;
-    const { p, yaw, t, site, goal, auto, nearest, arm, cam, lights, notice } =
-      s;
-    let target = goal || stations[site],
-      d = target.p.distanceTo(p),
-      n = finds.filter((i) => i.taken).length;
-    let g = c.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, "#385868");
-    g.addColorStop(0.045, "#152c3e");
-    g.addColorStop(1, "#050f1a");
+    const { t, p, yaw, nearest, goal, auto, arm, lock, scan } = s;
+    const contact = arm?.item || lock || scan?.item || s.prize;
+    controls = [];
     c.clearRect(0, 0, W, H);
-    panel(0, 0, W, H, 26, g, "#628394", 3);
+    rect(
+      0,
+      1,
+      W,
+      H,
+      30,
+      grad(0, H, "#718089", "#273842", "#121d23", "#07131b"),
+      "#06202d",
+      3,
+    );
     for (let [x, w] of [
-      [15, 393],
-      [418, 594],
-      [1022, 523],
-    ])
-      panel(x, 16, w, 300, 16, night, "#325263");
-    // Heading-up sonar. Bearing to the selected station remains visible beyond scan range.
-    let x = 157,
-      y = 165;
-    disk(x, y, 128, "#0a2531", "#3b6874");
-    for (let k = 0; k < 60; k++) {
-      let a = (k * TAU) / 60,
-        r = k % 5 === 0 ? 112 : 120;
+      [9, 380],
+      [395, 206],
+      [607, 456],
+      [1069, 379],
+      [1454, 201],
+    ]) {
+      rect(
+        x,
+        13,
+        w,
+        226,
+        15,
+        grad(0, 217, "#43525b", "#2f414b", "#192a34"),
+        "#0b1a22",
+        4,
+      );
+      for (let a of [x + 15, x + w - 15]) for (let b of [29, 222]) bolt(a, b);
+    }
+    // Binnacle, heading-up sonar and depth counter.
+    disk(
+      132,
+      126,
+      106,
+      grad(25, 197, "#c1c6b7", "#434d4c", "#0d161c", "#819099"),
+      "#0c181f",
+      4,
+    );
+    disk(132, 126, 97, "#061b1d", "#061117", 5);
+    for (let i = 0; i < 60; i++) {
+      let a = (i * TAU) / 60,
+        r = i % 5 ? 88 : 81;
       line(
-        x + r * sin(a),
-        y - r * cos(a),
-        x + 125 * sin(a),
-        y - 125 * cos(a),
-        k % 5 ? "#32606a" : cyan,
+        132 + r * sin(a),
+        126 - r * cos(a),
+        132 + 91 * sin(a),
+        126 - 91 * cos(a),
+        i % 5 ? dim : white,
+        2,
       );
     }
-    for (let r of [40, 75, 108]) disk(x, y, r, null, "#19505a");
-    line(x - 109, y, x + 109, y, "#17424e");
-    line(x, y - 109, x, y + 109, "#17424e");
-    for (let i = 0; i < 18; i++) {
-      let a = t * 1.73 - i * 0.041;
+    for (let r of [26, 53, 80]) disk(132, 126, r, "#082b2b55", "#26544f");
+    for (let i = 0; i < 24; i++) {
+      let a = t * 1.56 - i * 0.045;
       c.beginPath();
-      c.moveTo(x, y);
-      c.arc(x, y, 107, a - 0.045, a);
-      c.fillStyle = "rgba(82,254,206," + (0.18 - i * 0.01) + ")";
+      c.moveTo(132, 126);
+      c.arc(132, 126, 79, a - 0.05, a);
+      c.fillStyle = "rgba(61,255,182," + (0.19 - i * 0.007) + ")";
       c.fill();
     }
-    for (let item of [...finds, target]) {
-      let v = item.p.clone().sub(p),
-        dist = v.length(),
-        a = Math.atan2(v.x, -v.z) + yaw,
-        r = min(101, dist * 1.39);
-      if (item !== target && (item.taken || dist > 71)) continue;
-      disk(
-        x + r * sin(a),
-        y - r * cos(a),
-        item === target ? 8 : 5,
-        item === target ? cyan : gold,
+    for (let f of finds) {
+      if (f.taken) continue;
+      let v = f.p.clone().sub(p),
+        a = Math.atan2(v.x, -v.z) + yaw;
+      let r = Math.min(76, v.length() * 1.5);
+      if (r >= 76 && f !== goal) continue;
+      disk(132 + sin(a) * r, 126 - cos(a) * r, 5, f === goal ? amber : mint);
+    }
+    text("▲", 132, 126, 17, mint);
+    for (let [i, [key, value]] of [
+      ["DEPTH", Math.round(-p.y) + "m"],
+      ["KNOTS", (s.speed * 1.944).toFixed(1)],
+      ["CARGO", finds.filter((f) => f.taken).length + "/12"],
+    ].entries()) {
+      let y = 47 + i * 65;
+      text(key, 304, y, 17);
+      rect(252, y + 11, 104, 35, 5, "#051719", "#516168");
+      text(value, 304, y + 30, 26, i === 2 ? amber : mint);
+    }
+    function keycap(key, x, y, w, h, label, lit = false, size = 21) {
+      const down = s.held.has(key),
+        glow = lit || s.hover === key;
+      hot(key, x, y, w, h);
+      rect(x, y, w, h, 10, "#081014", "#63717a");
+      let dy = down ? 8 : 4;
+      rect(
+        x + 5,
+        y + dy,
+        w - 10,
+        h - dy - 7,
+        6,
+        lit
+          ? grad(y, h, "#ffdf97", "#ffad44", "#be6822")
+          : grad(y, h, "#61727d", "#30424a", "#182730"),
+        glow ? amber : "#0f1e25",
+      );
+      text(
+        label,
+        x + w / 2,
+        y + h / 2 + dy - 2,
+        size,
+        lit ? "#301b0c" : glow ? amber : white,
+        "center",
+        "Arial",
       );
     }
-    c.beginPath();
-    c.moveTo(x, y - 13);
-    c.lineTo(x - 9, y + 9);
-    c.lineTo(x, y + 4);
-    c.lineTo(x + 9, y + 9);
-    c.fillStyle = ice;
-    c.fill();
-    for (let [j, [name, value]] of [
-      ["DEPTH", Math.round(-p.y) + "m"],
-      ["SPEED", s.speed.toFixed(1)],
-      [
-        "HDG",
-        String(((Math.round((-yaw * 180) / PI) % 360) + 360) % 360).padStart(
-          3,
-          "0",
-        ) + "°",
-      ],
-      ["CARGO", n + "/12"],
-    ].entries()) {
-      label(name, 344, 46 + j * 70, 17, gray);
-      label(value, 344, 76 + j * 70, 29, j === 3 ? gold : cyan, "center", true);
-    }
-    label("0 1   /   NAVIGATION", 445, 44, 17, gray, "left", true);
-    label(Math.round(d) + " m", 986, 44, 21, cyan, "right", true);
-    button("prev", 438, 68, 70, 64, "‹", cyan, false, 39);
-    button("next", 922, 68, 70, 64, "›", cyan, false, 39);
-    label(target.name, 715, 100, 33, ice);
-    button(
-      "pilot",
-      438,
-      148,
-      268,
-      64,
-      auto ? "Stop pilot" : "Autopilot",
-      auto ? gold : cyan,
-      true,
-      25,
-    );
-    button(
-      "scan",
-      720,
-      148,
-      272,
-      64,
-      n === 12 ? "All recovered" : "Find sample",
-      gold,
-      false,
-      25,
-    );
-    button(
+    keycap(
       "lights",
-      438,
-      229,
-      157,
-      64,
-      "Lights " + ["off", "I", "II"][lights],
-      lights ? cyan : gray,
+      414,
+      46,
+      168,
+      70,
+      ["LIGHTS  ○", "LIGHTS  I", "LIGHTS  II"][s.lights],
+      s.lights === 2,
     );
-    button(
+    keycap(
       "camera",
-      607,
-      229,
-      193,
-      64,
-      cam ? cams[cam] : "Camera",
-      cam ? cyan : ice,
+      414,
+      134,
+      168,
+      70,
+      s.cam ? cams[s.cam].toUpperCase() : "CAMERA",
     );
-    button(
-      "claw",
-      812,
-      229,
-      180,
-      64,
-      arm
-        ? "Retrieving"
-        : nearest
-          ? "Grab  " + Math.round(p.distanceTo(nearest.p)) + "m"
-          : "Claw",
-      gold,
-      !!nearest && !arm,
+    rect(628, 33, 414, 186, 17, "#030b10", "#657980", 3);
+    rect(635, 39, 400, 174, 13, grad(40, 170, "#113538", "#061b1f", "#09282a"));
+    for (let j = 0; j < 39; j++)
+      line(641, 47 + 4 * j, 1030, 47 + 4 * j, "#5885781e", 1);
+    if (contact) {
+      let u = scan?.u ?? 1;
+      c.save();
+      c.beginPath();
+      c.rect(637, 42, 147, 162);
+      c.clip();
+      c.translate(25, 0);
+      model(contact, u, t);
+      c.restore();
+      let a = arm;
+      text(
+        scan
+          ? "ANALYSING"
+          : a
+            ? a.phase.toUpperCase()
+            : lock
+              ? "IDENTIFIED"
+              : "ARCHIVED",
+        798,
+        70,
+        20,
+        mint,
+        "left",
+      );
+      text(
+        scan ? Math.floor(100 * u) + "%" : contact.name,
+        798,
+        112,
+        26,
+        white,
+        "left",
+        "Arial",
+      );
+      text(
+        scan
+          ? scan.paused
+            ? "Tap SCAN again"
+            : scan.style === "hold"
+              ? "Hold SCAN"
+              : "Sweep in progress"
+          : a && a.phase === "release"
+            ? a.item.mode.toUpperCase() +
+              "  " +
+              (a.item.mode === "hold"
+                ? Math.round(a.progress * 100) + "%"
+                : a.step + "/" + a.item.amount)
+            : lock
+              ? Math.round(-contact.p.y) +
+                " m  /  " +
+                contact.mode.toUpperCase()
+              : "Sample secured",
+        798,
+        148,
+        19,
+        amber,
+        "left",
+      );
+      rect(798, 175, 211, 10, 4, "#0d4c4a");
+      if (a?.phase === "release" && a.item.mode === "time") {
+        rect(929, 175, 80, 10, 3, mint);
+        rect(798 + 202 * (a.meter ?? 0), 169, 8, 22, 3, white);
+      } else
+        rect(
+          798,
+          175,
+          Math.max(2, 211 * (scan ? u : a ? a.progress : 1)),
+          10,
+          4,
+          mint,
+        );
+    } else {
+      let site = stations[s.site],
+        dist = (goal || site).p.distanceTo(p);
+      text(
+        auto
+          ? "AUTO  /  " + Math.round(dist) + " m"
+          : "HDG " +
+              String(
+                ((Math.round((-yaw * 180) / PI) % 360) + 360) % 360,
+              ).padStart(3, "0") +
+              "°",
+        654,
+        67,
+        19,
+        mint,
+        "left",
+      );
+      text("LR–07", 1015, 67, 18, dim, "right");
+      text(
+        goal ? "Unknown signal" : site.name,
+        834,
+        108,
+        29,
+        white,
+        "center",
+        "Arial",
+      );
+      line(650, 135, 1018, 135, "#39615e");
+      text("‹", 658, 109, 30, mint);
+      text("›", 1012, 109, 30, mint);
+    }
+    hot("prev", 625, 40, 110, 99);
+    hot("next", 735, 40, 304, 99);
+    if (!contact) {
+      text(
+        auto
+          ? "■   STOP"
+          : goal && nearest
+            ? "SIGNAL IN RANGE"
+            : goal
+              ? "▶   RESUME"
+              : "▶   GO TO SITE",
+        834,
+        171,
+        22,
+        amber,
+      );
+      hot(goal && nearest && !auto ? "scan" : "pilot", 634, 136, 402, 81);
+    } else controls.splice(-2);
+    keycap(
+      "item",
+      1091,
+      31,
+      334,
+      77,
+      auto ? "STOP" : arm || scan ? "CANCEL" : "NEXT ITEM",
+      !auto && !nearest && !lock && !arm && !scan,
+      26,
     );
-    label("0 2   /   HELM", 1047, 44, 17, gray, "left", true);
-    label(
-      auto ? "AUTO" : s.speed > 0.15 ? "MANUAL" : "HOLD",
-      1520,
-      44,
-      19,
-      auto ? gold : cyan,
-      "right",
-      true,
+    for (let [i, key, label, lit] of [
+      [
+        0,
+        "scan",
+        "SCAN",
+        !!nearest &&
+          !lock &&
+          !arm &&
+          (!scan || scan.paused || scan.style === "hold"),
+      ],
+      [1, "claw", "CLAW", !!lock && (!arm || arm.phase === "release")],
+    ]) {
+      let x = 1174 + 167 * i,
+        y = 167;
+      hot(key, x - 77, 109, 154, 124);
+      const active = lit && (arm?.item.mode !== "time" || arm.window);
+      const tint = i ? amber : mint;
+      disk(x, y, 54, "#0c181d", "#748485", 4);
+      disk(x, y, 47, grad(y - 44, 90, "#41545e", "#102028"));
+      if (active) {
+        c.shadowColor = tint;
+        c.shadowBlur = 17 + 8 * sin(t * 4);
+      }
+      disk(
+        x,
+        y + (s.held.has(key) ? 4 : 0),
+        42,
+        active
+          ? grad(y - 45, 86, "#fffde2", tint, i ? "#db7a1f" : "#39b6a6")
+          : grad(y - 45, 86, "#5a707b", "#22343e", "#15262d"),
+        s.hover === key || active ? tint : "#111d24",
+        4,
+      );
+      c.shadowBlur = 0;
+      text(label, x, y + 2, 21, active ? "#091e22" : white, "center", "Arial");
+    }
+    // A four-way stick and a separate ballast rocker.
+    disk(1531, 125, 56, "#111c22", "#74828a", 4);
+    for (let i = 0; i < 4; i++)
+      disk(1531, 125, 48 - i * 9, "#13212a", "#273b46", 3);
+    const down = (k) => +s.held.has(k);
+    let x = 1531 + 22 * (down("right") - down("left")),
+      y = 125 + 21 * (down("reverse") - down("forward"));
+    disk(
+      x,
+      y,
+      25,
+      grad(y - 24, 50, "#d9dfd9", "#70848c", "#283b48"),
+      "#07141f",
+      3,
     );
-    button("forward", 1164, 67, 175, 66, "▲  Ahead");
-    button("left", 1041, 145, 110, 67, "←", ice, false, 28);
-    button("brake", 1164, 145, 175, 67, "Stop", "#ffa685");
-    button("right", 1352, 145, 110, 67, "→", ice, false, 28);
-    button("reverse", 1164, 227, 175, 66, "▼  Back");
-    button("rise", 1360, 67, 164, 66, "↑  Rise", cyan);
-    button("dive", 1360, 227, 164, 66, "↓  Dive", cyan);
-    for (let k = 0; k < 8; k++)
-      panel(1054 + k * 10, 235, 6, 42, 3, k < s.speed / 2 ? cyan : "#204353");
-    label("m/s", 1092, 287, 16, gray);
-    for (let i = 0; i < 3; i++)
-      disk(1065 + i * 28, 101, 7, i < lights ? gold : "#24495d");
-    disk(1500, 179, 12, arm ? gold : nearest ? cyan : "#24495d", "#456471");
+    for (let [key, x, y, label] of [
+      ["left", 1480, 125, "‹"],
+      ["right", 1582, 125, "›"],
+      ["forward", 1531, 56, "▲"],
+      ["reverse", 1531, 196, "▼"],
+    ]) {
+      hot(key, x - 31, y - 32, 62, 64);
+      text(label, x, y, 25, s.hover === key ? amber : white);
+    }
+    hot("brake", 1509, 100, 44, 52);
+    keycap("rise", 1605, 47, 44, 77, "+", false, 27);
+    keycap("dive", 1605, 129, 44, 77, "−", false, 27);
   }
   return {
-    surface,
     draw,
+    surface,
     hit: (x, y) =>
-      buttons.find(
-        (b) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h,
+      controls.find(
+        (v) => x >= v.x && y >= v.y && x < v.x + v.w && y < v.y + v.h,
       )?.key,
   };
 }

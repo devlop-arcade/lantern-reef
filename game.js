@@ -1,8 +1,10 @@
+import { specimen, survey, claw, beginGrip, operate } from "./salvage.js";
+import { cabin } from "./cabin.js";
+import { wildlife } from "./wildlife.js";
 import * as T from "three";
 import {
   V,
   PI,
-  TAU,
   abs,
   sin,
   cos,
@@ -10,19 +12,15 @@ import {
   max,
   clamp,
   mesh,
-  shape,
   box,
-  bar,
   group,
   solid,
   oval,
-  glow,
   ocean,
   finds,
   open,
   route,
   clear,
-  depth,
 } from "./ocean.js";
 import { W, H, stations, cams, moves, makeHelm } from "./helm.js";
 const $ = (sel) => document.querySelector(sel),
@@ -42,6 +40,7 @@ const scene = new T.Scene(),
   cam = new T.PerspectiveCamera(70, 1, 0.045, 750);
 cab.add(cam);
 const tickOcean = ocean(scene);
+finds.forEach((f) => specimen(scene, f));
 const helm = makeHelm(),
   s = {
     p: new V(0, -12, 6),
@@ -54,6 +53,14 @@ const helm = makeHelm(),
     auto: false,
     goal: null,
     arm: null,
+    lock: null,
+    scan: null,
+    prize: null,
+    broken: false,
+    pull: 0,
+    emergency: 0,
+    rock: 0,
+    fade: 0,
     nearest: null,
     hover: null,
     held: new Set(),
@@ -61,6 +68,7 @@ const helm = makeHelm(),
 const vel = new V(),
   holds = new Map(),
   ray = new T.Raycaster();
+let leverStart = null;
 let path = [],
   settle = false,
   heading = 0,
@@ -132,7 +140,6 @@ const panel = mesh(
   -0.48,
   -1.16,
 );
-panel.rotation.x = -0.38;
 const caption = document.createElement("canvas");
 caption.width = 1024;
 caption.height = 82;
@@ -140,10 +147,10 @@ const captionTex = new T.CanvasTexture(caption);
 captionTex.colorSpace = T.SRGBColorSpace;
 const band = mesh(
   cab,
-  new T.PlaneGeometry(1.3, 0.104),
+  new T.PlaneGeometry(1.37, 0.105),
   new T.MeshBasicMaterial({ map: captionTex, fog: false, transparent: true }),
   0,
-  -0.215,
+  -0.401,
   -1.26,
 );
 const feed = new T.WebGLRenderTarget(480, 270),
@@ -157,54 +164,408 @@ const monitor = mesh(
   -1.36,
 );
 monitor.rotation.y = -0.3;
-const frame = group(cab);
-const steel = solid(0x102636),
-  trim = solid(0x304954),
-  teal = solid(0x46dccc);
-for (let side of [-1, 1]) {
-  // Swept canopy ribs flank the forward window.
-  for (let k = 0; k < 9; k++) {
-    const point = (i) =>
-      new V(side * (1.33 + 0.22 * sin((i * PI) / 9)), -0.94 + i * 0.24, -1.37);
-    bar(frame, steel, point(k), point(k + 1), 0.095);
-    if (k % 3 === 0) bar(frame, trim, point(k), point(k + 0.43), 0.112);
-    if (k === 3 || k === 6) bar(frame, teal, point(k), point(k + 0.08), 0.108);
+const { frame, warning, hit: hitSafety, tick: tickCab } = cabin(cab, panel);
+const animals = wildlife(scene);
+const { root: manipulator, animate: moveClaw } = claw(cab);
+const axisUp = new V(0, 1, 0);
+const wave = mesh(
+  scene,
+  new T.SphereGeometry(1, 24, 14),
+  new T.MeshBasicMaterial({
+    color: 0x68ffd7,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+  }),
+);
+const scanLamp = new T.PointLight(0x69ffe3, 0, 4);
+scene.add(scanLamp);
+const fxProfile = {
+  ping: [870, 260, 0.61, 0.066],
+  motor: [73, 146, 0.65, 0.048],
+  clamp: [180, 49, 0.16, 0.16],
+  bump: [97, 19, 0.86, 0.29],
+  wake: [62, 23, 1.67, 0.19],
+  glass: [3000, 670, 0.43, 0.063],
+  alarm: [338, 305, 0.46, 0.069],
+  complete: [540, 940, 0.52, 0.065],
+};
+function fx(key) {
+  const [start, end, duration, level] = fxProfile[key];
+  if (["bump", "wake", "glass", "clamp", "complete"].includes(key))
+    for (let source of renderer.xr.getSession()?.inputSources || [])
+      source.gamepad?.hapticActuators?.[0]?.pulse?.(
+        key === "bump" ? 0.8 : 0.38,
+        key === "bump" ? 230 : 110,
+      );
+  if (!audio) return;
+  let o = audio.createOscillator(),
+    v = audio.createGain(),
+    now = audio.currentTime;
+  o.type = ["glass", "clamp", "motor"].includes(key) ? "triangle" : "sine";
+  o.frequency.setValueAtTime(start, now);
+  o.frequency.exponentialRampToValueAtTime(end, now + duration);
+  v.gain.setValueAtTime(0.0001, now);
+  v.gain.exponentialRampToValueAtTime(level, now + 0.016);
+  v.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+  o.connect(v);
+  v.connect(audio.destination);
+  o.start();
+  o.stop(now + duration);
+  if (key === "glass" || key === "wake" || key === "bump") {
+    const buffer = audio.createBuffer(
+        1,
+        Math.ceil(audio.sampleRate * duration),
+        audio.sampleRate,
+      ),
+      data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    let src = audio.createBufferSource(),
+      filter = audio.createBiquadFilter();
+    src.buffer = buffer;
+    filter.type = key === "glass" ? "highpass" : "lowpass";
+    filter.frequency.value =
+      key === "glass" ? 4100 : key === "wake" ? 540 : 220;
+    src.connect(filter);
+    filter.connect(v);
+    src.start();
   }
-  bar(
-    frame,
-    steel,
-    new V(side * 1.33, -0.84, -1.37),
-    new V(side * 1.21, -0.84, 1.38),
-    0.112,
-  );
-  bar(
-    frame,
-    steel,
-    new V(side * 1.33, 1.22, -1.37),
-    new V(side * 0.95, 0.98, 1.36),
-    0.1,
-  );
-  box(frame, steel, side * 1.15, -0.72, -0.48, 0.28, 0.39, 1.63);
-  for (let i = 0; i < 4; i++)
-    box(
-      frame,
-      i === 0 ? teal : trim,
-      side * 1.15,
-      -0.515,
-      -0.9 + 0.13 * i,
-      0.15,
-      0.018,
-      0.052,
-    );
 }
-box(frame, steel, 0, -0.96, 0, 3, 0.19, 3.2);
-box(frame, steel, 0, 0.15, 1.38, 3, 2.34, 0.18);
-for (let i = -1; i <= 1; i++)
-  mesh(frame, new T.TorusGeometry(0.46, 0.044, 6, 28), trim, i, 0.06, 1.25);
-box(frame, trim, 0, 1.19, 0, 3, 0.18, 3.3);
-let bezel = box(frame, steel, 0, -0.516, -1.25, 2, 0.49, 0.089);
-bezel.rotation.x = -0.38;
-box(frame, steel, 0, -0.87, -1.22, 2.8, 0.48, 0.32);
+function finish(f) {
+  f.taken = true;
+  f.g.visible = false;
+  s.prize = f;
+  s.awardUntil = s.t + 7;
+  s.arm = s.goal = s.lock = s.nearest = null;
+  save();
+  fx("complete");
+  dirty = true;
+  const count = finds.filter((i) => i.taken).length;
+  say(
+    count === 12
+      ? "All 12 finds recovered · Survey complete"
+      : f.name + " aboard · " + f.story,
+    6.6,
+  );
+}
+function resetRun() {
+  brake();
+  holds.clear();
+  animals.reset();
+  for (let f of finds) {
+    f.taken = false;
+    f.halo.visible = f.beam.visible = false;
+    f.veil.scale.y = 1;
+    f.g.position.copy(f.p);
+    f.obj.rotation.set(0, 0, 0);
+  }
+  Object.assign(s, {
+    t: 0,
+    arm: null,
+    goal: null,
+    lock: null,
+    scan: null,
+    prize: null,
+    nearest: null,
+    awardUntil: 0,
+    hover: null,
+    speed: 0,
+    site: 1,
+    cam: 0,
+    lights: 1,
+    yaw: 0,
+    broken: false,
+    brokenAt: 0,
+    pull: 0,
+    emergency: 0,
+    rock: 0,
+    fade: 1,
+  });
+  s.p.set(0, -12, 6);
+  lookX = lookY = 0;
+  drag = null;
+  lastFeed = lastPaint = -1;
+  save();
+  say("New expedition  ·  Whale Sound", 4);
+}
+function emergency(dt) {
+  if (!s.emergency) {
+    if (s.broken && s.held.has("lever")) {
+      // A downward stroke pulls the lever. Holding steady works with limited reach.
+      let travel = 0;
+      if (leverStart) {
+        let { id, y } = leverStart;
+        travel = id.isObject3D
+          ? (y - new V(0, 0, -1).applyQuaternion(id.quaternion).y) / 0.32
+          : (leverStart.current - y) / Math.min(160, innerHeight * 0.23);
+      }
+      s.pull = clamp(Math.max(travel, s.pull + dt / 1.18), 0, 1);
+    } else {
+      leverStart = null;
+      s.pull = Math.max(0, s.pull - dt * 2);
+    }
+    if (s.pull >= 1) {
+      brake();
+      s.emergency = s.t;
+      s.alarm = -1;
+      s.scan = s.arm = s.lock = null;
+      dirty = true;
+    }
+  }
+  if (s.emergency) {
+    let elapsed = s.t - s.emergency;
+    if (elapsed < 2.2 && Math.floor(elapsed * 1.35) !== s.alarm) {
+      s.alarm = Math.floor(elapsed * 1.35);
+      fx("alarm");
+    }
+    if (elapsed > 3.84) resetRun();
+  }
+  s.fade = Math.max(0, s.fade - dt / 1.36);
+}
+function scanTick() {
+  s.nearest = findNearest(12, true);
+  if (s.prize && s.t > s.awardUntil) s.prize = null;
+  if (
+    s.lock &&
+    (s.lock.taken || s.lock.p.distanceTo(s.p) > 13 || !clear(s.p, s.lock.p)) &&
+    !s.arm
+  )
+    s.lock = null;
+  wave.visible = !!s.scan;
+  scanLamp.intensity = 0;
+  if (s.scan) {
+    let a = s.scan,
+      f = a.item;
+    const elapsed = s.t - a.last;
+    a.last = s.t;
+    if (!a.paused && (a.style !== "hold" || s.held.has("scan")))
+      a.u = clamp(a.u + elapsed / a.duration, 0, 1);
+    if (a.style === "echo" && a.pass === 1 && a.u >= 0.5) {
+      a.u = 0.5;
+      a.paused = true;
+    }
+
+    let sweep = a.u * (2 + (f.id % 3));
+    if (Math.floor(sweep) !== a.pulse) {
+      fx("ping");
+      a.pulse = Math.floor(sweep);
+    }
+    wave.position.copy(s.p);
+    wave.scale.setScalar(0.1 + (sweep % 1) * 14);
+    wave.material.opacity = 0.18 * (1 - (sweep % 1));
+    scanLamp.position.copy(f.p).add(new V(0, 1.36 - 2.62 * (sweep % 1), 1.12));
+    scanLamp.intensity = 9;
+    if (a.u >= 1) {
+      wave.visible = false;
+      s.scan = null;
+      s.lock = f;
+      s.goal = null;
+      settle = false;
+      fx("complete");
+      dirty = true;
+      say("Identified  ·  " + f.name + "  ·  Select CLAW", 3.5);
+    }
+  }
+  if (s.lock) {
+    scanLamp.position.copy(s.lock.g.position).add(new V(0, 0.75, 0.88));
+    scanLamp.intensity = 3.2;
+  }
+  survey(s);
+}
+function act(key) {
+  if (!key || s.emergency) return;
+  dirty = true;
+  if (key === "glass" && !s.broken) {
+    brake();
+    s.broken = true;
+    s.brokenAt = s.t;
+    fx("glass");
+    say("Pull down or hold the lever to reset the entire run", 5);
+    return;
+  }
+  if (key === "lever") return;
+  if (key === "item" && (s.arm || s.scan)) key = "brake";
+  if (key === "lights") {
+    s.lights = (s.lights + 1) % 3;
+    chirp();
+    say(
+      ["Searchlights off", "Searchlights low", "Searchlights high"][s.lights],
+      1.6,
+    );
+    return;
+  }
+  if (key === "camera") {
+    s.cam = (s.cam + 1) % cams.length;
+    lastFeed = -1;
+    chirp();
+    say(s.cam ? cams[s.cam] + " camera" : "Camera stowed", 1.6);
+    return;
+  }
+  if (s.arm) {
+    if (key === "brake") {
+      s.arm = null;
+      fx("motor");
+      say("Claw stowed");
+      return;
+    }
+    if (key === "claw" && s.arm.phase === "release") {
+      operate(s, say);
+      fx("clamp");
+    }
+    return;
+  }
+  if (key === "brake") {
+    brake();
+    s.scan = null;
+    s.goal = null;
+    s.lock = null;
+    s.prize = null;
+    say("Holding position", 1.8);
+    return;
+  }
+  if (s.scan) {
+    if (key === "scan" && s.scan.paused) {
+      s.scan.paused = false;
+      s.scan.pass++;
+      fx("ping");
+    }
+    return;
+  }
+  if (moves.includes(key)) {
+    s.auto = false;
+    settle = false;
+    path = [];
+    s.goal = s.prize = null;
+    return;
+  }
+  chirp();
+  switch (key) {
+    case "prev":
+    case "next":
+      brake();
+      s.goal = s.prize = s.lock = null;
+      s.site =
+        (s.site + stations.length + (key === "next" ? 1 : -1)) %
+        stations.length;
+      say(
+        "Course set  ·  " + stations[s.site].name + "  ·  Select GO TO SITE",
+        2.4,
+      );
+      break;
+    case "pilot":
+      if (s.auto) {
+        brake();
+        say("Holding position");
+      } else {
+        s.lock = s.prize = null;
+        plan(s.goal || stations[s.site]);
+      }
+      break;
+    case "item":
+      if (s.auto) {
+        brake();
+        say("Holding position");
+        break;
+      }
+      s.prize = null;
+      s.lock = null;
+      s.goal = findNearest(Infinity);
+      if (s.goal) plan(s.goal);
+      else say("Survey complete  ·  12 of 12 aboard");
+      break;
+    case "scan": {
+      let f =
+        s.goal && s.goal.p.distanceTo(s.p) <= 12 && clear(s.p, s.goal.p)
+          ? s.goal
+          : findNearest(12, true);
+      if (!f) {
+        say("No signal within 12 m · Use NEXT ITEM");
+        break;
+      }
+      const align = !!s.goal;
+      brake();
+      settle = align;
+      s.prize = s.lock = null;
+      s.scan = {
+        item: f,
+        last: s.t,
+        duration: 2.8 + 0.44 * (f.id % 5),
+        u: 0,
+        pulse: -1,
+        pass: 1,
+        paused: false,
+        style: [2, 5, 10].includes(f.id)
+          ? "hold"
+          : [3, 7, 11].includes(f.id)
+            ? "echo"
+            : "sweep",
+      };
+      say("Scanning  ·  " + f.cover, s.scan.duration);
+      break;
+    }
+    case "claw":
+      if (!s.lock) {
+        say("Scan an object to unlock the claw");
+        break;
+      }
+      brake();
+      beginGrip(s);
+      fx("motor");
+      say("Aligning jaws  ·  " + s.lock.name, 2.4);
+      break;
+  }
+}
+function message() {
+  if (s.emergency) return "EMERGENCY RESET";
+  if (isAft() && !s.pull)
+    return s.broken
+      ? "Pull down or hold the lever to reset the entire run"
+      : "Emergency reset  ·  Break glass to access lever";
+  if (s.pull > 0)
+    return "Pulling reset lever  ·  " + Math.round(100 * s.pull) + "%";
+  if (s.scan) {
+    let a = s.scan;
+    if (a.paused) return a.item.cover + "  ·  Tap SCAN for a second echo";
+    if (a.style === "hold")
+      return "Hold SCAN to penetrate " + a.item.cover.toLowerCase();
+    return "Scanning  ·  " + a.item.cover;
+  }
+  if (s.arm) {
+    let { item: f, phase } = s.arm;
+    if (phase === "release") {
+      if (f.mode === "time")
+        return (
+          f.task + "  ·  " + (s.arm.window ? "CLAW NOW" : "Wait for green")
+        );
+      return f.task + "  ·  " + (f.mode === "hold" ? "Hold CLAW" : "Tap CLAW");
+    }
+    return (
+      {
+        approach: "Aligning jaws",
+        grip: "Grip confirmed",
+        return: "Retracting arm",
+      }[phase] +
+      "  ·  " +
+      f.name
+    );
+  }
+  if (s.t < noticeUntil) return notice;
+
+  if (s.lock) return s.lock.name + "  ·  CLAW ready";
+  if (s.auto)
+    return (
+      "Autopilot  ·  " + (s.goal ? "Unknown signal" : stations[s.site].name)
+    );
+  if (s.nearest && !s.prize) return "Signal in range  ·  Select SCAN";
+  return "";
+}
+function isAft() {
+  if (!renderer.xr.isPresenting) return cos(lookX) < -0.28;
+  let v = cam.getWorldDirection(new V()).applyAxisAngle(axisUp, -s.yaw);
+  return v.z > 0.28;
+}
+
 const beams = [];
 for (let sign of [-1, 1]) {
   let light = new T.SpotLight(0xc4f8ff, 1, 82, 0.39, 0.7, 1.12);
@@ -229,71 +590,7 @@ for (let sign of [-1, 1]) {
   shaft.quaternion.setFromUnitVectors(new V(0, -1, 0), dir);
   beams.push({ light, shaft });
 }
-const manipulator = group(cab),
-  rod = box(manipulator, trim, 0, 0, 0, 0.085, 0.085, 1),
-  hand = group(manipulator),
-  fingers = [];
-oval(hand, solid(0xffa336), 0, 0, 0, 0.19, 0.19, 0.19);
-for (let k = 0; k < 3; k++) {
-  let o = group(hand);
-  o.rotation.z = (TAU * k) / 3;
-  let digit = group(o, 0, 0.11, 0);
-  bar(digit, solid(0xffb046), new V(), new V(0, 0.13, -0.38), 0.072);
-  bar(
-    digit,
-    solid(0xa3cbd4),
-    new V(0, 0.13, -0.38),
-    new V(0, -0.01, -0.62),
-    0.057,
-    0.016,
-  );
-  fingers.push(digit);
-}
-function moveClaw() {
-  const start = new V(1.16, -0.94, -1.44),
-    end = new V(1.12, -0.89, -1.94);
-  let close = 0.57;
-  if (s.arm) {
-    let { item, time } = s.arm,
-      u = clamp((s.t - time) / 2.3, 0, 1),
-      f = min(u / 0.42, 1, (1 - u) / 0.42);
-    let dest = cab.worldToLocal(item.p.clone());
-    let direction = dest.clone().sub(start).normalize();
-    end.lerp(dest.addScaledVector(direction, -0.42), f * f * (3 - 2 * f));
-    close = clamp((u - 0.42) / 0.13, 0, 1);
-    if (u > 0.55) {
-      item.g.position.copy(
-        cab.localToWorld(end.clone().addScaledVector(direction, 0.42)),
-      );
-      item.g.scale.setScalar(0.54 - 0.44 * u);
-    }
-    if (u === 1) {
-      item.taken = true;
-      item.g.visible = false;
-      s.arm = null;
-      s.goal = null;
-      save();
-      chirp(true);
-      let total = finds.filter((f) => f.taken).length;
-      say(
-        total === 12
-          ? "Survey complete · All 12 finds aboard"
-          : item.name + " aboard  ·  " + total + " / 12",
-        5,
-      );
-    }
-  }
-  hand.scale.setScalar(s.arm ? 0.91 : 0.72);
-  rod.position.lerpVectors(start, end, 0.5);
-  rod.scale.z = start.distanceTo(end);
-  rod.quaternion.setFromUnitVectors(
-    new V(0, 0, -1),
-    end.clone().sub(start).normalize(),
-  );
-  hand.position.copy(end);
-  hand.quaternion.copy(rod.quaternion);
-  fingers.forEach((f) => (f.rotation.x = 0.46 - close * 0.62));
-}
+
 function brake() {
   settle = false;
   s.auto = false;
@@ -316,7 +613,7 @@ function plan(goal) {
   }
   s.auto = true;
   lookX = lookY = 0;
-  say("Autopilot  ·  " + goal.name, 2.2);
+  say("Autopilot  ·  " + (goal.id != null ? "Unknown signal" : goal.name), 2.2);
 }
 function findNearest(limit, requireClear = false) {
   let best = null;
@@ -329,73 +626,22 @@ function findNearest(limit, requireClear = false) {
   }
   return best;
 }
-function act(key) {
-  if (!key || s.arm) return;
-  dirty = true;
-  if (moves.includes(key)) {
-    s.auto = false;
-    path = [];
+
+function drive(dt, sticks) {
+  if (s.arm || s.emergency) return;
+  if (s.scan) {
+    if (settle) {
+      let delta = Math.atan2(-sin(s.yaw), cos(s.yaw));
+      s.yaw += clamp(delta, -dt * 0.62, dt * 0.62);
+    }
     return;
   }
-  chirp();
-  switch (key) {
-    case "prev":
-    case "next":
-      brake();
-      s.goal = null;
-      s.site =
-        (s.site + stations.length + (key === "next" ? 1 : -1)) %
-        stations.length;
-      say("Course set  ·  " + stations[s.site].name + "  ·  Select Autopilot");
-      break;
-    case "pilot":
-      if (s.auto) {
-        brake();
-        say("Holding position");
-      } else plan(s.goal || stations[s.site]);
-      break;
-    case "brake":
-      brake();
-      say("Holding position", 2);
-      break;
-    case "scan":
-      s.goal = findNearest(Infinity);
-      if (s.goal) plan(s.goal);
-      else say("All 12 finds are aboard");
-      break;
-    case "claw": {
-      let item = findNearest(14, true);
-      if (!item) {
-        say("Claw range 14 m  ·  Select Find sample");
-        break;
-      }
-      brake();
-      s.arm = { item, time: s.t };
-      item.ring.visible = false;
-      say("Retrieving " + item.name, 2.3);
-      break;
-    }
-    case "lights":
-      s.lights = (s.lights + 1) % 3;
-      say(
-        ["Searchlights off", "Searchlights low", "Searchlights high"][s.lights],
-        2,
-      );
-      break;
-    case "camera":
-      s.cam = (s.cam + 1) % cams.length;
-      lastFeed = -1;
-      say(s.cam ? cams[s.cam] + " camera" : "Camera stowed", 2);
-      break;
-  }
-}
-function drive(dt, sticks) {
-  if (s.arm) return;
   let input = (k) => Number(s.held.has(k)),
     thrust = input("forward") - input("reverse") + sticks.forward;
   let steer = input("right") - input("left") + sticks.turn,
     up = input("rise") - input("dive") + sticks.up;
   if (thrust || steer || up) {
+    s.goal = s.prize = null;
     s.auto = false;
     settle = false;
   }
@@ -422,7 +668,7 @@ function drive(dt, sticks) {
         chirp(true);
         say(
           s.goal
-            ? "In range  ·  Use the claw"
+            ? "Signal in range  ·  Select SCAN"
             : stations[s.site].name + "  ·  Station keeping",
         );
       }
@@ -458,14 +704,14 @@ function resize() {
   if (renderer.xr.isPresenting) return;
   let w = innerWidth,
     h = innerHeight;
-  portrait = w / h < 1.16;
-  screen.width = portrait ? 1150 : W;
-  screen.height = portrait ? 660 : H;
-  let helmWidth = min(w, h * 1.58);
-  if (portrait) helmWidth = min(w, h * 0.77);
+  portrait = w / h < 1.17;
+  screen.width = portrait ? 1057 : W;
+  screen.height = portrait ? H * 2 : H;
+  let helmWidth = min(w, h * 1.91);
+  if (portrait) helmWidth = min(w, h * 1.11);
   screen.style.width = helmWidth + "px";
   cam.aspect = w / h;
-  cam.fov = portrait ? 82 : 70;
+  cam.fov = portrait ? 88 : 79;
   cam.setViewOffset(
     w,
     h,
@@ -486,13 +732,10 @@ function hit(e) {
     x = ((e.clientX - rect.left) * screen.width) / rect.width,
     y = ((e.clientY - rect.top) * screen.height) / rect.height;
   if (portrait) {
-    if (y < H) {
-      if (x < 439) x = (x * 416) / 439;
-      else x = 416 + ((x - 439) * 602) / 711;
-    } else {
+    if (y < H) x = x < 601 ? x : 607 + (x - 601);
+    else {
+      x = 1063 + (x * 601) / 1057;
       y -= H;
-      if (x < 610) return null;
-      x = 1018 + ((x - 610) * 542) / 540;
     }
   }
   return helm.hit(x, y);
@@ -500,14 +743,12 @@ function hit(e) {
 function paint(vr) {
   helm.draw(s);
   panelTex.needsUpdate = true;
-  let msg =
-    s.t < noticeUntil
-      ? notice
-      : s.auto
-        ? "Transit  ·  " + (s.goal || stations[s.site]).name
-        : s.nearest
-          ? s.nearest.name + "  ·  Claw ready"
-          : "";
+  let msg = message();
+  if (!vr) {
+    let aft = isAft();
+    screen.style.visibility = aft ? "hidden" : "visible";
+    $("#aft").textContent = aft ? "Face front" : "Look aft";
+  }
   if (vr) {
     band.visible = !!msg;
     let c = caption.getContext("2d");
@@ -517,7 +758,7 @@ function paint(vr) {
     c.fillStyle = "#adfff4";
     c.font = "bold 36px Arial";
     c.textAlign = "center";
-    c.fillText(msg, 512, 54);
+    c.fillText(msg, 512, 54, 987);
     captionTex.needsUpdate = true;
   } else {
     $("#message").hidden = !msg;
@@ -525,20 +766,9 @@ function paint(vr) {
     ctx.clearRect(0, 0, screen.width, screen.height);
     if (!portrait) ctx.drawImage(helm.surface, 0, 0);
     else {
-      ctx.fillStyle = "#0c202f";
-      ctx.fillRect(0, 0, 1150, 660);
-      ctx.drawImage(helm.surface, 0, 0, 416, H, 0, 0, 439, H);
-      ctx.drawImage(helm.surface, 416, 0, 602, H, 439, 0, 711, H);
-      ctx.drawImage(helm.surface, 1018, 0, 542, H, 610, H, 540, H);
-      ctx.fillStyle = "#76ffde";
-      ctx.font = "bold 38px Arial";
-      ctx.fillText("DIVE COMPUTER", 35, 403);
-      ctx.fillStyle = "#cfecff";
-      ctx.font = "34px Arial";
-      ctx.fillText("Hold arrows to pilot", 35, 468);
-      ctx.fillText("Drag glass to look", 35, 522);
-      ctx.fillStyle = "#ffbd5e";
-      ctx.fillText("Claw reach   /   14 m", 35, 599);
+      ctx.drawImage(helm.surface, 0, 0, 601, H, 0, 0, 601, H);
+      ctx.drawImage(helm.surface, 607, 0, 456, H, 601, 0, 456, H);
+      ctx.drawImage(helm.surface, 1063, 0, 601, H, 0, H, 1057, H);
     }
   }
   dirty = false;
@@ -572,14 +802,37 @@ screen.onlostpointercapture =
 view.onpointerdown = (e) => {
   sound();
   view.setPointerCapture(e.pointerId);
+  cam.updateMatrixWorld(true);
+  ray.setFromCamera(
+    {
+      x: (2 * e.clientX) / innerWidth - 1,
+      y: 1 - (2 * e.clientY) / innerHeight,
+    },
+    cam,
+  );
+  let safety = hitSafety(ray, s);
+  if (safety) {
+    drag = null;
+    if (safety.key === "lever")
+      leverStart = { id: e.pointerId, y: e.clientY, current: e.clientY };
+    press(e.pointerId, safety.key);
+    return;
+  }
   drag = [e.clientX, e.clientY, lookX, lookY];
 };
 view.onpointermove = (e) => {
+  if (leverStart?.id === e.pointerId) leverStart.current = e.clientY;
   if (!drag) return;
   lookX = drag[2] + (e.clientX - drag[0]) * 0.005;
   lookY = clamp(drag[3] + (e.clientY - drag[1]) * 0.005, -1.34, 1.34);
 };
-view.onpointerup = view.onpointercancel = () => (drag = null);
+view.onpointerup =
+  view.onpointercancel =
+  view.onlostpointercapture =
+    (e) => {
+      drag = null;
+      holds.delete(e.pointerId);
+    };
 view.ondblclick = () => (lookX = lookY = 0);
 const bindings = {
   KeyW: "forward",
@@ -593,7 +846,8 @@ const bindings = {
   KeyC: "camera",
   KeyL: "lights",
   KeyP: "pilot",
-  KeyN: "scan",
+  KeyN: "item",
+  KeyR: "scan",
   ArrowLeft: "prev",
   ArrowRight: "next",
 };
@@ -618,13 +872,14 @@ window.onblur = () => {
   brake();
 };
 $("#help").onclick = () => {
+  if (s.emergency) return;
   brake();
   holds.clear();
   $("#log").replaceChildren(
     ...finds.map((i) => {
       let li = document.createElement("li");
       li.textContent = i.taken
-        ? "✓ " + i.name
+        ? "✓ " + i.name + " · " + i.story
         : "○  Unknown " + String(i.id + 1).padStart(2, "0");
       return li;
     }),
@@ -632,28 +887,27 @@ $("#help").onclick = () => {
   $("#guide").showModal();
 };
 $("#back").onclick = () => $("#guide").close();
-$("#reset").onclick = () => {
-  if (!confirm("Return all collected objects to the sea?")) return;
-  s.arm = null;
-  s.goal = null;
-  for (let f of finds) {
-    f.taken = false;
-    f.ring.visible = true;
-    f.g.position.copy(f.p);
-    f.g.scale.setScalar(1);
-  }
-  save();
-  $("#guide").close();
-  say("Collection reset");
+$("#aft").onclick = () => {
+  sound();
+  lookX = isAft() ? 0 : PI + (portrait ? 0.38 : 0);
+  lookY = 0;
+  dirty = true;
 };
+
 function aim(c) {
   c.updateWorldMatrix(true, false);
   ray.ray.origin.setFromMatrixPosition(c.matrixWorld);
   ray.ray.direction.set(0, 0, -1).transformDirection(c.matrixWorld);
-  let result = ray.intersectObject(panel, false)[0];
+  let safety = hitSafety(ray, s);
+  if (safety) return safety;
+  let result = ray
+    .intersectObject(panel, true)
+    .find((h) => h.object === panel || h.object.userData.control);
   return result
     ? {
-        key: helm.hit(result.uv.x * W, (1 - result.uv.y) * H),
+        key:
+          result.object.userData.control ||
+          helm.hit(result.uv.x * W, (1 - result.uv.y) * H),
         distance: result.distance,
       }
     : null;
@@ -666,9 +920,14 @@ const controllers = [0, 1].map((i) => {
   c.addEventListener("selectstart", (e) => {
     let hit = aim(c);
     if (hit?.key) {
+      if (hit.key === "lever")
+        leverStart = {
+          id: c,
+          y: new V(0, 0, -1).applyQuaternion(c.quaternion).y,
+        };
       press(c, hit.key);
       e.data.gamepad?.hapticActuators?.[0]?.pulse?.(0.36, 70);
-    } else if (s.nearest) act("claw");
+    }
   });
   c.addEventListener("selectend", () => holds.delete(c));
   c.addEventListener("squeezestart", () => act("brake"));
@@ -714,7 +973,7 @@ $("#vr").onclick = async () => {
     holds.clear();
     brake();
     dirty = true;
-    say("Point at the helm and pull the trigger", 6);
+    say("Select NEXT ITEM to approach a signal", 6);
   } catch {
     resize();
     say("VR unavailable · Check headset permissions");
@@ -766,6 +1025,8 @@ function updateFeed(vr) {
   renderer.xr.enabled = false;
   manipulator.visible = s.cam === 6;
   frame.visible = panel.visible = band.visible = monitor.visible = false;
+  let shade = warning.visible;
+  warning.visible = false;
 
   let prev = controllers.map(({ c }) => c.visible);
   controllers.forEach(({ c }) => (c.visible = false));
@@ -777,6 +1038,7 @@ function updateFeed(vr) {
   });
   renderer.xr.enabled = true;
   manipulator.visible = true;
+  warning.visible = shade;
 }
 function displayFeed() {
   let w = min(innerWidth * 0.38, innerHeight * 0.47),
@@ -790,19 +1052,21 @@ function displayFeed() {
   renderer.autoClear = true;
 }
 let previous;
-say("Select Autopilot for the wreck  ·  Find sample for salvage", 7);
+say("NEXT ITEM  ·  Approach a signal, then scan it", 5);
 function step(ms) {
   const dt = clamp((ms - (previous ?? ms)) / 1000, 0.001, 0.08);
   previous = ms;
   const vr = renderer.xr.isPresenting;
+  if ($("#guide").open && !vr) return;
   s.t += dt;
   s.held = new Set(holds.values());
   let input = { turn: 0, up: 0, forward: 0 };
   if (vr) vrInput(input);
   else cam.rotation.set(lookY, lookX, 0, "YXZ");
-  if (!$("#guide").open) drive(dt, input);
+  emergency(dt);
+  drive(dt, input);
   cab.position.copy(s.p);
-  cab.rotation.y = s.yaw;
+  cab.rotation.set(0, s.yaw, 0, "YXZ");
   cab.updateMatrixWorld(true);
   if (engine) {
     engine.frequency.value = 42 + s.speed * 2;
@@ -813,15 +1077,32 @@ function step(ms) {
     shaft.visible = s.lights > 0;
     shaft.material.uniforms.intensity.value = s.lights * 0.55;
   }
-  tickOcean(s.t, s.p);
-  moveClaw();
-  s.nearest = findNearest(14, true);
-  if (s.cam) updateFeed(vr);
-  frame.visible = panel.visible = vr;
+  const creatures = tickOcean(s.t, s.p);
+  animals.tick(s, dt, creatures, fx);
+  frame.rotation.z = vr ? s.rock * 0.62 : 0;
+  if (!vr) cam.rotation.z = s.rock;
+  scanTick();
+  moveClaw(s, dt, fx, finish);
+  tickCab(s);
+  if (s.fade > 0) {
+    warning.visible = true;
+    warning.material.color.set(0);
+    warning.material.opacity = s.fade;
+  }
+  if (s.cam && !s.emergency) updateFeed(vr);
+  frame.visible = true;
+  panel.visible = vr;
   monitor.visible = vr && s.cam !== 0;
-  band.visible = vr && (s.t < noticeUntil || s.auto || !!s.nearest);
+  band.visible = vr && !!message();
+  if (!vr) {
+    const alpha = s.emergency
+      ? clamp((s.t - s.emergency - 2.2) / 1.15, 0, 1)
+      : s.fade;
+    document.body.classList.toggle("blackout", alpha > 0.01);
+    if (alpha > 0) document.body.style.setProperty("--fade", alpha);
+  }
   if (dirty || s.t - lastPaint > 0.105) paint(vr);
   renderer.render(scene, cam);
-  if (!vr && s.cam) displayFeed();
+  if (!vr && s.cam && !s.emergency && !isAft()) displayFeed();
 }
 renderer.setAnimationLoop(step);

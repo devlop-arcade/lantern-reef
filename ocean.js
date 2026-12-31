@@ -17,18 +17,18 @@ export const sites = [
   ["Squid Basin", 0, -240, -327, 0],
 ];
 export const finds = [
-  ["Sun coral", -3, -13, -5],
-  ["Nautilus", 6, -17, -42],
-  ["Whalebone", -7, -21, -69],
-  ["Deck bell", 8, -38, -112],
+  ["Sun coral", -3, -19, -5],
+  ["Nautilus", 6, -23, -42],
+  ["Whalebone", -7, -32, -69],
+  ["Deck bell", 8, -51, -112],
   ["Brass compass", -4, -44, -145],
   ["Ship’s wheel", 5, -44, -161],
-  ["Porcelain", -2, -50, -200],
-  ["Rift quartz", 14, -58, -229],
+  ["Porcelain", -2, -51, -200],
+  ["Rift quartz", 14, -65, -229],
   ["Vent glass", -11, -133, -284],
   ["Star sponge", 9, -187, -303],
-  ["Squid pearl", -9, -245, -343],
-  ["Abyss opal", -15, -252, -388],
+  ["Squid pearl", -9, -260, -343],
+  ["Abyss opal", -15, -260, -388],
 ].map(([name, x, y, z], id) => ({ name, id, p: new V(x, y, z) }));
 const smooth = (a, b, x) => {
   let u = clamp((x - a) / (b - a), 0, 1);
@@ -188,7 +188,7 @@ export function bar(p, color, a, b, r, r2 = r) {
   return o;
 }
 // Static colored meshes share one vertex-color draw per material and sector.
-function bake(root) {
+export function bake(root) {
   let batches = [[], []];
   root.updateWorldMatrix(true, true);
   let inv = root.matrixWorld.clone().invert();
@@ -659,51 +659,8 @@ function squid(world, scale) {
   glow(root, 0x8750ff, 12, 0, 4, 2.42);
   return { root, arms };
 }
-function sample(world, item) {
-  let g = group(world, ...item.p.toArray()),
-    gold = solid(0xffbf52),
-    aqua = solid(0x9bfffa);
-  let ring = mesh(g, new T.TorusGeometry(0.98, 0.028, 5, 40), gold);
-  const obj = group(g);
-  if ([0, 7, 8, 9].includes(item.id)) {
-    for (let j = -2; j <= 2; j++) {
-      let o = shape(
-        obj,
-        new T.OctahedronGeometry(),
-        j % 2 ? 0x7fffea : 0xff956c,
-        0.19 * j,
-        0,
-        0,
-        0.17,
-        0.8 - 0.13 * abs(j),
-        0.18,
-      );
-      o.rotation.z = -j * 0.29;
-    }
-  } else if ([3, 4, 5].includes(item.id)) {
-    if (item.id === 3)
-      mesh(obj, new T.CylinderGeometry(0.22, 0.59, 0.81, 12), 0xf4ab4d);
-    else {
-      mesh(obj, new T.TorusGeometry(0.48, 0.08, 8, 20), 0xec9448);
-      for (let i = 0; i < 4; i++)
-        box(obj, 0xffca79, 0, 0, 0, 0.062, 1.36, 0.075).rotation.z = i * 0.785;
-    }
-    oval(obj, gold, 0, item.id === 3 ? -0.44 : 0, 0, 0.14, 0.13, 0.13);
-  } else if (item.id === 2) {
-    bar(obj, 0xfff6d4, new V(-0.54, 0, 0), new V(0.54, 0, 0), 0.14);
-    for (let s of [-1, 1])
-      for (let k of [-1, 1])
-        oval(obj, 0xfff6d4, s * 0.5, k * 0.1, 0, 0.17, 0.14, 0.16);
-  } else {
-    oval(obj, aqua, 0, 0, 0, 0.38, 0.38, 0.38);
-    mesh(obj, new T.TorusGeometry(0.44, 0.08, 6, 22), 0xe18d57).rotation.x = 1;
-  }
-  glow(g, 0xff9c31, 3.7);
-  Object.assign(item, { g, ring, obj });
-}
 export function ocean(world) {
   const ship = liner(world);
-  finds.forEach((i) => sample(world, i));
   let sea = mesh(
     world,
     new T.SphereGeometry(610, 48, 32),
@@ -934,15 +891,6 @@ export function ocean(world) {
     }
   const whales = Array.from({ length: 5 }, () => whale(world)),
     squids = [squid(world, 1.35), squid(world, 0.87), squid(world, 0.66)];
-  const shoal = group(world);
-  for (let i = 0; i < 65; i++) {
-    let x = rand() * 40 - 20,
-      y = rand() * 10 - 5,
-      z = rand() * 23 - 11;
-    shape(shoal, rock, i % 2 ? 0xfbb743 : 0x95edf3, x, y, z, 0.38, 0.16, 0.1);
-    shape(shoal, rock, 0xff804a, x - 0.39, y, z, 0.15, 0.19, 0.05);
-  }
-  bake(shoal);
   let dustGeo = new T.BufferGeometry(),
     points = [];
   for (let i = 0; i < 1600; i++)
@@ -965,7 +913,7 @@ export function ocean(world) {
       jelly.visible =
       vents.visible =
         eye.z < -119 && eye.z > -492;
-    shoal.visible = eye.z > -119 && eye.y > -110;
+
     let brightness = 1 - smooth(16, 172, -eye.y);
     hemi.intensity = 0.068 + 1.77 * brightness;
     key.intensity = 1.52 * brightness;
@@ -993,12 +941,6 @@ export function ocean(world) {
       root.rotation.z = 0.066 * cos(0.46 * t + i);
       tail.rotation.z = 0.35 * sin(t * 1.62 + i);
     });
-    shoal.position.set(
-      17 * sin(t * 0.16),
-      -14 + 1.5 * sin(t * 0.41),
-      -18 + 8 * sin(t * 0.2),
-    );
-    shoal.rotation.y = t * 0.086;
     squids.forEach(({ root, arms }, i) => {
       root.visible = eye.y < -110;
       root.position.set(
@@ -1014,12 +956,6 @@ export function ocean(world) {
         a.rotation.z = 0.23 * cos(0.98 * t + k);
       });
     });
-    for (let i of finds) {
-      i.g.visible = !i.taken && i.p.distanceTo(eye) < 68;
-      if (!i.g.visible) continue;
-      i.ring.lookAt(eye);
-      i.obj.rotation.y = t * 0.82;
-      i.obj.position.y = 0.15 * sin(1.6 * t + i.id);
-    }
+    return { whales, squids };
   };
 }
